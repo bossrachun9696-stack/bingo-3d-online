@@ -1,0 +1,16 @@
+{
+  "name": "bingo-3d-online",
+  "version": "1.0.0",
+  "description": "BINGO 3D Online — 75-item multiplayer Bingo web app with elementary math, Thai/English Google Sheets vocabulary, random turn caller, and dual 3D themes",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

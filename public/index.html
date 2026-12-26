@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BINGO 3D Online — เกมบิงโก 75 ตัวออนไลน์</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f59e0b' stroke='%23fef08a' stroke-width='4'/%3E%3Cpath d='M32 12l6 13 14 2-10 10 2.5 14L32 44l-12.5 7L22 37 12 27l14-2z' fill='%23fff8cc'/%3E%3C/svg%3E" />
+  <meta name="description" content="เกมบิงโกออนไลน์ 75 ตัว สไตล์ 3D เล่นกับเพื่อนผ่านรหัสห้อง มีทั้งหมวดตัวเลข คิดเลขประถม คำศัพท์ไทย และ English จาก Google Sheets" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600;700;800;900&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-theme="neon">
+  <!-- Decorative floating 3D bingo balls in background -->
+  <div class="bg-ambient" aria-hidden="true">
+    <div class="bg-orb orb-1"></div>
+    <div class="bg-orb orb-2"></div>
+    <div class="bg-orb orb-3"></div>
+    <span class="float-ball fb-1">7</span>
+    <span class="float-ball fb-2">15</span>
+    <span class="float-ball fb-3">42</span>
+    <span class="float-ball fb-4">68</span>
+    <span class="float-ball fb-5">29</span>
+    <span class="float-ball fb-6">75</span>
+  </div>
+
+  <!-- Confetti Layer -->
+  <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+    <!-- Persistent Top Utility Bar -->
+    <header class="top-bar">
+      <div class="top-bar-left">
+        <button id="btn-home" class="icon-btn hidden" title="ออกจากห้องกลับหน้าหลัก" aria-label="ออกจากห้อง">
+          <span>←</span>
+        </button>
+        <div id="top-room-pill" class="room-pill hidden">
+          <span class="room-pill-label">ห้อง</span>
+          <strong id="top-room-code">----</strong>
+          <button id="btn-copy-top" class="mini-copy-btn" title="คัดลอกลิงก์ชวนเพื่อน">📋</button>
+        </div>
+      </div>
+
+      <div class="top-bar-right">
+        <button id="btn-open-theme" class="theme-chip-btn" title="ตั้งค่าธีม 3D">
+          <span class="theme-chip-icon">🎨</span>
+          <span id="theme-chip-label">ธีม: Neon 3D</span>
+        </button>
+        <button id="btn-sound" class="icon-btn" title="เปิด/ปิดเสียงประกอบ" aria-label="เปิดปิดเสียง">
+          <span id="sound-icon">🔊</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ===================================================== -->
+    <!-- VIEW 1: LOBBY (CREATE / JOIN ROOM)                    -->
+    <!-- ===================================================== -->
+    <main id="view-lobby" class="view active">
+      <section class="hero-brand">
+        <div class="brand-stage">
+          <div class="bingo-logo-3d" aria-label="BINGO 3D">
+            <span class="logo-letter l-b">B</span>
+            <span class="logo-letter l-i">I</span>
+            <span class="logo-letter l-n">N</span>
+            <span class="logo-letter l-g">G</span>
+            <span class="logo-letter l-o">O</span>
+          </div>
+          <!-- Mini 3D Spinning Bingo Cage Emblem -->
+          <div class="mini-cage-3d" aria-hidden="true">
+            <div class="cage-ring">
+              <span class="cage-ball cb-1"></span>
+              <span class="cage-ball cb-2"></span>
+              <span class="cage-ball cb-3"></span>
+              <span class="cage-ball cb-4"></span>
+            </div>
+            <div class="cage-base"></div>
+          </div>
+        </div>
+        <div class="brand-sub-badge">ONLINE 75 • 3D EDITION</div>
+      </section>
+
+      <!-- Player Profile + Create/Join Tabs -->
+      <section class="panel-3d profile-panel">
+        <div class="profile-row">
+          <button id="btn-cycle-avatar" class="avatar-picker-btn" title="กดเปลี่ยนอวตาร">
+            <span id="lobby-avatar">👦</span>
+            <span class="avatar-edit-dot">✎</span>
+          </button>
+          <div class="nickname-wrap">
+            <label for="input-nickname" class="field-label">ชื่อผู้เล่น</label>
+            <input id="input-nickname" type="text" maxlength="18" placeholder="ใส่ชื่อเล่นของคุณ..." autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="tab-switch-3d" role="tablist">
+          <button id="tab-create" class="tab-btn active" role="tab" aria-selected="true">✨ สร้างห้อง</button>
+          <button id="tab-join" class="tab-btn" role="tab" aria-selected="false">🚪 เข้าห้องเพื่อน</button>
+        </div>
+
+        <!-- JOIN ROOM SUBPANEL -->
+        <div id="panel-join-box" class="join-box hidden">
+          <label for="input-room-code" class="field-label">รหัสห้อง 4 ตัวอักษรจากเพื่อน</label>
+          <div class="join-input-row">
+            <input id="input-room-code" type="text" maxlength="6" placeholder="เช่น B7K4" autocomplete="off" />
+          </div>
+          <button id="btn-join-room" class="cta-btn-3d cta-gold">
+            <span>เข้าห้องเล่นเลย!</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- CREATE ROOM OPTIONS -->
+      <div id="panel-create-box" class="create-box">
+        <div class="section-heading">
+          <h2>เลือกโหมดการเล่น (75 ตัวสุ่ม)</h2>
+          <button id="btn-refresh-sheets" class="ghost-mini-btn" title="โหลดคำศัพท์ล่าสุดจาก Google Sheets">
+            🔄 ซิงก์ชีต
+          </button>
+        </div>
+
+        <div id="mode-grid" class="mode-grid">
+          <!-- Populated dynamically by app.js (Numbers, Math, Thai, English + any extra Google Sheet tabs) -->
+        </div>
+
+        <!-- Room Settings Card -->
+        <section class="panel-3d settings-panel">
+          <div class="settings-row">
+            <div class="setting-info">
+              <span class="setting-title">⭐ ช่องกลาง FREE</span>
+              <span class="setting-desc">เปิด = ใส่เอง 24 ช่อง • ปิด = ใส่ครบ 25 ช่อง</span>
+            </div>
+            <label class="toggle-3d">
+              <input id="setting-free-center" type="checkbox" checked />
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="setting-info">
+              <span class="setting-title">🎲 รูปแบบสุ่มคนกด</span>
+            </div>
+            <div class="seg-control" id="seg-turn-mode">
+              <button type="button" class="seg-btn active" data-value="fair">วนครบทุกคน</button>
+              <button type="button" class="seg-btn" data-value="random">สุ่มอิสระ</button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="setting-info">
+              <span class="setting-title">⏱️ จับเวลาต่อตา</span>
+            </div>
+            <div class="seg-control" id="seg-turn-timer">
+              <button type="button" class="seg-btn" data-value="15">15 วิ</button>
+              <button type="button" class="seg-btn active" data-value="20">20 วิ</button>
+              <button type="button" class="seg-btn" data-value="30">30 วิ</button>
+              <button type="button" class="seg-btn" data-value="0">ไม่จำกัด</button>
+            </div>
+          </div>
+
+          <!-- Extra Math Settings (visible when Math mode selected) -->
+          <div id="math-extra-settings" class="extra-settings hidden">
+            <div class="settings-row">
+              <div class="setting-info">
+                <span class="setting-title">🧮 ระดับโจทย์</span>
+              </div>
+              <div class="seg-control" id="seg-math-diff">
+                <button type="button" class="seg-btn active" data-value="all">ครบ + − × ÷</button>
+                <button type="button" class="seg-btn" data-value="easy">ป.ต้น (+ −)</button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div class="setting-info">
+                <span class="setting-title">👁️ แสดงเฉลยในแถบย้อนหลัง</span>
+                <span class="setting-desc">ปิดไว้เพื่อให้เพื่อนๆ คิดเลขเองสนุกขึ้น</span>
+              </div>
+              <label class="toggle-3d">
+                <input id="setting-math-answer" type="checkbox" />
+                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Extra Vocab Hint Toggle (visible when English or sheet mode selected) -->
+          <div id="vocab-extra-settings" class="extra-settings hidden">
+            <div class="settings-row">
+              <div class="setting-info">
+                <span class="setting-title">💡 แสดงคำแปล/คำใบ้ตอนสุ่ม</span>
+                <span class="setting-desc">แสดงข้อความจากคอลัมน์ B ใน Google Sheets</span>
+              </div>
+              <label class="toggle-3d">
+                <input id="setting-vocab-hint" type="checkbox" />
+                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Sheet Status Strip -->
+        <div class="sheet-status-bar">
+          <span id="sheet-status-text">📊 กำลังเชื่อมคลังคำศัพท์ Google Sheets...</span>
+          <a id="sheet-open-link" href="#" target="_blank" rel="noopener noreferrer" class="sheet-link-btn">เปิดชีต ↗</a>
+        </div>
+
+        <button id="btn-create-room" class="cta-btn-3d cta-gold">
+          <span class="cta-sparkle">✨</span>
+          <span>สร้างห้องเล่นเลย!</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- ===================================================== -->
+    <!-- VIEW 2: BOARD SETUP (MANUAL + AUTO-FILL + NO DUPES)   -->
+    <!-- ===================================================== -->
+    <main id="view-setup" class="view">
+      <!-- Room & Invite Summary -->
+      <section class="panel-3d setup-header-card">
+        <div class="setup-top-meta">
+          <div>
+            <div class="setup-mode-badge" id="setup-mode-badge">โหมดการเล่น</div>
+            <div class="setup-progress-text" id="setup-progress-text">จัดกระดาน: 0 / 24 ช่อง</div>
+          </div>
+          <button id="btn-copy-invite" class="invite-btn-3d">
+            <span>🔗 ชวนเพื่อน</span>
+          </button>
+        </div>
+
+        <!-- Connected Players & Ready Status -->
+        <div id="setup-players-list" class="setup-players-list"></div>
+
+        <!-- Quick Action Row: BIG Auto-Fill Button + Clear -->
+        <div class="setup-actions-row">
+          <button id="btn-autofill" class="btn-3d btn-amber flex-grow">
+            <span>🎲</span>
+            <span id="autofill-label">สุ่มลงทุกช่องเลย!</span>
+          </button>
+          <button id="btn-clear-board" class="btn-3d btn-danger-soft">
+            <span>🗑️ ล้าง</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 3D 5x5 Bingo Board (Setup Mode) -->
+      <section class="bingo-board-frame">
+        <div class="bingo-col-headers" aria-hidden="true">
+          <span class="col-h h-b">B</span>
+          <span class="col-h h-i">I</span>
+          <span class="col-h h-n">N</span>
+          <span class="col-h h-g">G</span>
+          <span class="col-h h-o">O</span>
+        </div>
+        <div id="setup-board-grid" class="bingo-grid"></div>
+      </section>
+
+      <!-- Bottom Word/Number Picker Drawer (Strict No-Duplicate) -->
+      <section class="panel-3d picker-panel">
+        <div class="picker-header">
+          <div>
+            <strong id="picker-title">เลือกตัวเลข/คำศัพท์ใส่ช่อง (ห้ามซ้ำ)</strong>
+            <span id="picker-subtitle" class="picker-sub">แตะช่องบนกระดาน แล้วกดเลือกด้านล่าง</span>
+          </div>
+          <span id="picker-remaining-pill" class="mini-pill">เหลือ 75</span>
+        </div>
+
+        <div class="picker-search-row">
+          <input id="input-picker-search" type="text" placeholder="🔍 ค้นหาตัวเลขหรือคำศัพท์..." autocomplete="off" />
+          <button id="btn-toggle-hide-used" class="filter-chip-btn" title="ซ่อนตัวที่ใช้แล้ว">ซ่อนตัวที่ใช้แล้ว</button>
+        </div>
+
+        <div id="picker-items-grid" class="picker-items-grid"></div>
+      </section>
+
+      <!-- Sticky Footer Actions (Never overlaps picker!) -->
+      <div class="setup-footer-dock">
+        <button id="btn-ready-toggle" class="cta-btn-3d cta-emerald">
+          <span id="ready-btn-text">✓ พร้อมแล้ว! (READY)</span>
+        </button>
+        <button id="btn-host-start" class="cta-btn-3d cta-gold hidden">
+          <span>🚀 เริ่มเกมเลย!</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- ===================================================== -->
+    <!-- VIEW 3: LIVE GAMEPLAY                                 -->
+    <!-- ===================================================== -->
+    <main id="view-play" class="view">
+      <!-- Top Horizontal Scrollable History Rail -->
+      <section class="history-section" aria-label="ประวัติการสุ่มย้อนหลัง">
+        <div class="history-label-row">
+          <span class="history-title">ประวัติการสุ่มย้อนหลัง (สไลด์ดูได้)</span>
+          <span id="history-count-badge" class="mini-pill">0 / 75</span>
+        </div>
+        <div class="history-rail-wrap">
+          <button id="btn-history-left" class="rail-arrow-btn" aria-label="เลื่อนซ้าย">‹</button>
+          <div id="history-rail" class="history-rail">
+            <div class="history-empty">ยังไม่มีรายการสุ่ม — เตรียมกดสุ่มตาแรกเลย!</div>
+          </div>
+          <button id="btn-history-right" class="rail-arrow-btn" aria-label="เลื่อนขวา">›</button>
+        </div>
+      </section>
+
+      <!-- 3D Turn Caller & Drawn Display Stage -->
+      <section id="caller-stage" class="panel-3d caller-stage">
+        <div class="caller-top-row">
+          <div id="turn-status-pill" class="turn-status-pill">กำลังสุ่มคนกดสุ่ม...</div>
+          <div id="turn-countdown-text" class="countdown-badge hidden">20 วิ</div>
+        </div>
+
+        <div class="timer-bar-track">
+          <div id="timer-bar-fill" class="timer-bar-fill" style="width: 100%"></div>
+        </div>
+
+        <div class="caller-main-body">
+          <!-- Animated 3D Bingo Cage -->
+          <div id="stage-cage" class="stage-cage-3d" aria-hidden="true">
+            <div class="stage-cage-sphere">
+              <span class="sc-wire w1"></span>
+              <span class="sc-wire w2"></span>
+              <span class="sc-wire w3"></span>
+              <span class="sc-ball sb1"></span>
+              <span class="sc-ball sb2"></span>
+              <span class="sc-ball sb3"></span>
+              <span class="sc-ball sb4"></span>
+            </div>
+            <div class="stage-cage-stand"></div>
+          </div>
+
+          <!-- Current Drawn Value / Math Problem / Roulette Name -->
+          <div class="drawn-display-wrap">
+            <div id="drawn-meta-line" class="drawn-meta-line">รอบที่ 1</div>
+            <div id="drawn-main-value" class="drawn-main-value">พร้อมสุ่ม!</div>
+            <div id="drawn-hint-line" class="drawn-hint-line hidden"></div>
+          </div>
+        </div>
+
+        <!-- Action Row: Roll Button (Only active for chosen player) + Host Skip -->
+        <div class="caller-action-row">
+          <button id="btn-roll-now" class="cta-btn-3d cta-coral hidden">
+            <span>🎲 กดสุ่มเลย!</span>
+          </button>
+          <div id="waiting-roller-banner" class="waiting-banner">
+            กำลังรอสุ่มชื่อคนกด...
+          </div>
+          <button id="btn-host-skip" class="btn-3d btn-ghost-small hidden" title="หัวหน้าห้องกดสุ่มแทน">
+            ⏭️ สุ่มแทน
+          </button>
+        </div>
+      </section>
+
+      <!-- 3D 5x5 Live Bingo Board -->
+      <section class="bingo-board-frame play-board-frame">
+        <div class="bingo-col-headers" aria-hidden="true">
+          <span class="col-h h-b">B</span>
+          <span class="col-h h-i">I</span>
+          <span class="col-h h-n">N</span>
+          <span class="col-h h-g">G</span>
+          <span class="col-h h-o">O</span>
+        </div>
+        <div id="play-board-grid" class="bingo-grid"></div>
+      </section>
+
+      <!-- Bottom Dock: Live Avatars + Giant 3D BINGO! Button -->
+      <section class="play-bottom-dock">
+        <div id="play-avatars-row" class="play-avatars-row"></div>
+        <button id="btn-claim-bingo" class="bingo-cta-3d">
+          <span class="bingo-cta-text">BINGO!</span>
+        </button>
+      </section>
+    </main>
+  </div>
+
+  <!-- ===================================================== -->
+  <!-- MODAL: THEME SETTINGS & GOOGLE SHEET CONFIG           -->
+  <!-- ===================================================== -->
+  <div id="modal-theme" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-theme-title">
+    <div class="modal-card panel-3d">
+      <div class="modal-header">
+        <h3 id="modal-theme-title">🎨 ตั้งค่าธีม 3D & คลังคำศัพท์</h3>
+        <button id="btn-close-theme" class="icon-btn-sm" aria-label="ปิด">✕</button>
+      </div>
+
+      <p class="modal-desc">เลือกธีมหน้าตาเกมที่ชอบได้ตลอดเวลา (สลับได้ทันทีแม้กำลังเล่นอยู่)</p>
+
+      <div class="theme-options-grid">
+        <button id="pick-theme-neon" class="theme-preview-card" data-theme-choice="neon">
+          <div class="tp-swatch swatch-neon">
+            <span class="tp-letters">B I N G O</span>
+            <span class="tp-star">★</span>
+          </div>
+          <strong>🌌 Dark Neon Glass 3D</strong>
+          <span>กระจกนีออนเรืองแสง + เหรียญดาวทอง 3 มิติ</span>
+        </button>
+
+        <button id="pick-theme-toybox" class="theme-preview-card" data-theme-choice="toybox">
+          <div class="tp-swatch swatch-toybox">
+            <span class="tp-letters">BINGO 3D</span>
+            <span class="tp-chip">★</span>
+          </div>
+          <strong>🎡 Toybox 3D สดใส</strong>
+          <span>สไตล์เกมปาร์ตี้ 3 มิติสีฟ้า–ทอง + ชิปเขียวเงา</span>
+        </button>
+      </div>
+
+      <div class="modal-divider"></div>
+
+      <div class="sheet-config-box">
+        <label for="input-custom-sheet" class="field-label">📊 Google Sheet URL หรือ ID (ไม่บังคับ)</label>
+        <p class="setting-desc">ปล่อยว่างเพื่อใช้ชีตคลังคำศัพท์ประถมที่สร้างไว้ให้ หรือวางลิงก์ชีตอื่นที่ตั้งแชร์แล้ว</p>
+        <div class="sheet-input-row">
+          <input id="input-custom-sheet" type="text" placeholder="ใช้ชีตหลัก BINGO 3D (ค่าเริ่มต้น)" />
+          <button id="btn-apply-sheet" class="btn-3d btn-amber">โหลด</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================== -->
+  <!-- MODAL: WINNER CELEBRATION                             -->
+  <!-- ===================================================== -->
+  <div id="modal-winner" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="winner-title">
+    <div class="modal-card winner-card panel-3d">
+      <div class="winner-trophy">🏆</div>
+      <h2 id="winner-title" class="winner-title">BINGO!!</h2>
+      <div id="winner-subtitle" class="winner-subtitle">ผู้ชนะคือ...</div>
+      <div id="winner-stats" class="winner-stats"></div>
+
+      <div id="winner-mini-board" class="winner-mini-board"></div>
+
+      <div class="winner-actions">
+        <button id="btn-new-round" class="cta-btn-3d cta-gold hidden">🔄 เล่นรอบใหม่ (สุ่ม 75 ตัวใหม่)</button>
+        <div id="winner-wait-host" class="waiting-banner hidden">กำลังรอหัวหน้าห้องกดเริ่มรอบใหม่...</div>
+        <button id="btn-winner-close" class="btn-3d btn-ghost-small">ดูหน้ากระดาน</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/sound.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,183 @@
+/**
+ * BINGO 3D Online — HTTP + WebSocket Server
+ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+const { getCategories } = require('./sheets');
+const { BingoGameManager, AVATARS } = require('./gameEngine');
+
+const PORT = Number(process.env.PORT) || 3000;
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+};
+
+const gameManager = new BingoGameManager();
+
+function sendJson(res, status, data) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(JSON.stringify(data));
+}
+
+function serveStatic(req, res, pathname) {
+  const safePath = pathname === '/' ? '/index.html' : pathname;
+  const resolved = path.resolve(PUBLIC_DIR, `.${safePath}`);
+  if (!resolved.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  fs.stat(resolved, (err, stats) => {
+    if (err || !stats.isFile()) {
+      // SPA fallback to index.html for invite links like /?room=B7K4
+      const indexPath = path.join(PUBLIC_DIR, 'index.html');
+      fs.readFile(indexPath, (readErr, data) => {
+        if (readErr) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(data);
+      });
+      return;
+    }
+
+    const ext = path.extname(resolved).toLowerCase();
+    const mime = MIME_TYPES[ext] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': mime });
+    fs.createReadStream(resolved).pipe(res);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const pathname = urlObj.pathname;
+
+  if (pathname === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  if (pathname === '/api/health') {
+    return sendJson(res, 200, {
+      ok: true,
+      rooms: gameManager.rooms.size,
+    });
+  }
+
+  if (pathname === '/api/categories') {
+    try {
+      const refresh = urlObj.searchParams.get('refresh') === '1';
+      const sheetId = urlObj.searchParams.get('sheetId') || null;
+      const categories = await getCategories(refresh, sheetId);
+      return sendJson(res, 200, {
+        ...categories,
+        avatars: AVATARS,
+      });
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message });
+    }
+  }
+
+  serveStatic(req, res, pathname);
+});
+
+const wss = new WebSocketServer({ server });
+
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+
+  ws.on('message', async (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+
+    try {
+      switch (msg.type) {
+        case 'create_room':
+          await gameManager.createRoom(ws, msg);
+          break;
+        case 'join_room':
+          gameManager.joinRoom(ws, msg);
+          break;
+        case 'update_board':
+          gameManager.updateBoard(ws, msg);
+          break;
+        case 'update_settings':
+          await gameManager.updateRoomSettings(ws, msg.settings || {});
+          break;
+        case 'start_game':
+          gameManager.startGame(ws);
+          break;
+        case 'roll_item':
+          gameManager.rollNextItem(ws, { hostOverride: Boolean(msg.hostOverride) });
+          break;
+        case 'update_marks':
+          gameManager.updateMarks(ws, msg);
+          break;
+        case 'claim_bingo':
+          gameManager.claimBingo(ws, msg);
+          break;
+        case 'new_round':
+          await gameManager.startNewRound(ws);
+          break;
+        case 'leave_room':
+          gameManager.handleDisconnect(ws);
+          ws._roomCode = null;
+          ws._playerId = null;
+          break;
+        default:
+          break;
+      }
+    } catch (err) {
+      if (ws.readyState === 1) {
+        ws.send(JSON.stringify({ type: 'error', message: err.message || 'เกิดข้อผิดพลาด' }));
+      }
+    }
+  });
+
+  ws.on('close', () => {
+    gameManager.handleDisconnect(ws);
+  });
+});
+
+// Heartbeat to detect dropped mobile sockets cleanly
+const heartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) {
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 25000);
+
+wss.on('close', () => clearInterval(heartbeat));
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`BINGO 3D Online server listening on http://localhost:${PORT}`);
+});
