@@ -1685,6 +1685,62 @@
       state.vocabSearch = dom.inputVocabSearch.value;
       renderVocabList();
     });
+    // Add to Home Screen (PWA)
+    const btnInstallPwa = $('btn-install-pwa');
+    const modalInstall = $('modal-install');
+    const btnCloseInstall = $('btn-close-install');
+    const btnInstallOk = $('btn-install-ok');
+    const installStepsList = $('install-steps-list');
+    let deferredInstallPrompt = null;
+
+    const isStandalone =
+      window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (isStandalone && btnInstallPwa) {
+      btnInstallPwa.classList.add('hidden');
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (btnInstallPwa) btnInstallPwa.classList.remove('hidden');
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      if (btnInstallPwa) btnInstallPwa.classList.add('hidden');
+      showToast('ติดตั้งไอคอน BINGO 3D ลงหน้าจอโฮมเรียบร้อยแล้ว! 🎉', 'success');
+    });
+
+    if (btnInstallPwa) {
+      btnInstallPwa.addEventListener('click', async () => {
+        window.BingoSound.playPop();
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+          if (choice && choice.outcome === 'accepted') {
+            deferredInstallPrompt = null;
+          }
+          return;
+        }
+        // Tailor instructions for Android Chrome vs iPhone Safari
+        const isAndroid = /android/i.test(navigator.userAgent);
+        if (isAndroid && installStepsList) {
+          installStepsList.innerHTML = `
+            <li>แตะปุ่ม <strong>เมนู (⋮)</strong> มุมขวาบนของ Chrome</li>
+            <li>แตะ <strong>"เพิ่มลงในหน้าจอหลัก"</strong> หรือ <strong>"ติดตั้งแอป"</strong></li>
+            <li>กด <strong>"เพิ่ม / ติดตั้ง"</strong> — ไอคอน <strong>BINGO 3D</strong> จะขึ้นหน้าจอโฮมทันที!</li>
+          `;
+        }
+        if (modalInstall) modalInstall.classList.remove('hidden');
+      });
+    }
+    if (btnCloseInstall) btnCloseInstall.addEventListener('click', () => modalInstall.classList.add('hidden'));
+    if (btnInstallOk) btnInstallOk.addEventListener('click', () => modalInstall.classList.add('hidden'));
+    if (modalInstall) {
+      modalInstall.addEventListener('click', (e) => {
+        if (e.target === modalInstall) modalInstall.classList.add('hidden');
+      });
+    }
   }
 
   // =========================================================================
@@ -1693,6 +1749,10 @@
   function init() {
     applyTheme(state.theme);
     updateSoundUI();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
 
     dom.lobbyAvatar.textContent = AVATARS[state.avatarIndex % AVATARS.length];
     dom.inputNickname.value = localStorage.getItem('bingo3d_nickname') || '';

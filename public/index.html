@@ -2,14 +2,21 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>BINGO 3D Online — เกมบิงโก 75 ตัวออนไลน์</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f59e0b' stroke='%23fef08a' stroke-width='4'/%3E%3Cpath d='M32 12l6 13 14 2-10 10 2.5 14L32 44l-12.5 7L22 37 12 27l14-2z' fill='%23fff8cc'/%3E%3C/svg%3E" />
-  <meta name="description" content="เกมบิงโกออนไลน์ 75 ตัว สไตล์ 3D เล่นกับเพื่อนผ่านรหัสห้อง มีทั้งหมวดตัวเลข คิดเลขประถม คำศัพท์ไทย และ English จาก Google Sheets" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="BINGO 3D" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0d1030" />
+  <meta name="description" content="เกมบิงโกออนไลน์ 75 ตัว สไตล์ 3D เล่นกับเพื่อนผ่านรหัสห้อง มีทั้งหมวดตัวเลข คิดเลขประถม คำศัพท์ไทย และ English" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600;700;800;900&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=3" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
 </head>
 <body data-theme="neon">
   <!-- Decorative floating 3D bingo balls in background -->
@@ -214,6 +221,10 @@
         <button id="btn-create-room" class="cta-btn-3d cta-gold">
           <span class="cta-sparkle">✨</span>
           <span>สร้างห้องเล่นเลย!</span>
+        </button>
+
+        <button id="btn-install-pwa" type="button" class="install-pwa-btn">
+          <span>📲 เพิ่มไอคอน BINGO 3D ขึ้นหน้าจอโฮม</span>
         </button>
       </div>
     </main>
@@ -534,7 +545,35 @@
     </div>
   </div>
 
+  <!-- ===================================================== -->
+  <!-- MODAL: ADD TO HOME SCREEN GUIDE (iOS / ANDROID)       -->
+  <!-- ===================================================== -->
+  <div id="modal-install" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-install-title">
+    <div class="modal-card install-modal-card panel-3d">
+      <div class="modal-header">
+        <h3 id="modal-install-title">📲 เพิ่มไอคอนขึ้นหน้าจอโฮม</h3>
+        <button id="btn-close-install" class="icon-btn-sm" aria-label="ปิด">✕</button>
+      </div>
+
+      <div class="install-icon-preview">
+        <img src="/icon-180.png" alt="BINGO 3D App Icon" class="install-app-icon-img" />
+        <div>
+          <strong>BINGO 3D</strong>
+          <p class="modal-desc">เปิดเล่นเต็มจอเหมือนแอปเกมแท้ๆ จากหน้าจอโฮม</p>
+        </div>
+      </div>
+
+      <ol id="install-steps-list" class="install-steps-list">
+        <li>แตะปุ่ม <strong>แชร์ (⍐)</strong> ที่แถบด้านล่างของ Safari</li>
+        <li>เลื่อนลงแล้วแตะ <strong>"เพิ่มไปยังหน้าจอโฮม"</strong> (Add to Home Screen)</li>
+        <li>กด <strong>"เพิ่ม"</strong> มุมขวาบน — ไอคอน <strong>BINGO 3D</strong> จะขึ้นหน้าจอโฮมทันที!</li>
+      </ol>
+
+      <button id="btn-install-ok" class="btn-3d btn-amber">เข้าใจแล้ว!</button>
+    </div>
+  </div>
+
   <script src="/sound.js"></script>
-  <script src="/app.js?v=3"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>

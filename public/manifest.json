@@ -1,0 +1,26 @@
+{
+  "name": "BINGO 3D Online",
+  "short_name": "BINGO 3D",
+  "description": "เกมบิงโกออนไลน์ 75 ตัว สไตล์ 3D เล่นกับเพื่อนผ่านรหัสห้อง มีตัวเลข คิดเลขประถม คำศัพท์ไทย และ English",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0e26",
+  "theme_color": "#0d1030",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
