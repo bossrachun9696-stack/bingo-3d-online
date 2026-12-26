@@ -623,6 +623,80 @@ class BingoGameManager {
     player.markedIndices = clean;
   }
 
+  sendPlayerChat(ws, { text: rawText } = {}) {
+    const { room, player } = this.requirePlayer(ws);
+    const text = String(rawText || '').replace(/\s+/g, ' ').trim().slice(0, 50);
+    if (!text) return;
+    const now = Date.now();
+    if (player.lastChatAt && now - player.lastChatAt < 1800) {
+      throw new Error('พิมพ์เร็วไปนิด รอสักครู่นะ');
+    }
+    player.lastChatAt = now;
+    this.broadcastRaw(room, {
+      type: 'chat_bubble',
+      chat: {
+        playerId: player.id,
+        name: player.name,
+        avatar: player.avatar,
+        avatarImage: player.avatarImage || null,
+        text,
+        sentAt: now,
+        expiresAt: now + 6500,
+      },
+    });
+  }
+
+  teaseBoard(ws, { markedIndices } = {}) {
+    const { room, player } = this.requirePlayer(ws);
+    if (room.phase !== 'playing') {
+      throw new Error('โชว์แผงยั่วเพื่อนได้เฉพาะตอนกำลังเล่นเกมนะ');
+    }
+    const now = Date.now();
+    if (player.lastTeaseAt && now - player.lastTeaseAt < 5000) {
+      throw new Error('เพิ่งโชว์แผงไป รอสัก 5 วินาทีค่อยยั่วเพื่อนใหม่นะ');
+    }
+    if (Array.isArray(markedIndices)) {
+      this.updateMarks(ws, { markedIndices });
+    }
+    const markedSet = new Set(player.markedIndices);
+    if (room.settings.freeCenter) markedSet.add(12);
+
+    const lineInfos = WIN_LINES.map((line) => ({
+      line,
+      missing: line.filter((idx) => !markedSet.has(idx)),
+    }));
+    const minRemaining = Math.min(...lineInfos.map((l) => l.missing.length));
+    const oneAwayCount = lineInfos.filter((l) => l.missing.length === 1).length;
+    const zeroAwayCount = lineInfos.filter((l) => l.missing.length === 0).length;
+    const hotInfos =
+      minRemaining <= 2 ? lineInfos.filter((l) => l.missing.length === minRemaining) : [];
+    const hotLines = hotInfos.map((l) => l.line);
+    const hotLineCells = [...new Set(hotLines.flat())];
+    const waitingCells = [...new Set(hotInfos.flatMap((l) => l.missing))];
+
+    player.lastTeaseAt = now;
+    this.broadcastRaw(room, {
+      type: 'board_teased',
+      tease: {
+        playerId: player.id,
+        name: player.name,
+        avatar: player.avatar,
+        avatarImage: player.avatarImage || null,
+        freeCenter: Boolean(room.settings.freeCenter),
+        markedIndices: [...markedSet],
+        markedCount: markedSet.size,
+        minRemaining,
+        oneAwayCount,
+        zeroAwayCount,
+        hotLines,
+        hotLineCells,
+        waitingCells,
+        sentAt: now,
+        expiresAt: now + 7500,
+      },
+    });
+  }
+
   claimBingo(ws, { markedIndices }) {
     const { room, player } = this.requirePlayer(ws);
     if (room.phase !== 'playing') {

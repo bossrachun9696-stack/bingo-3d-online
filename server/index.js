@@ -207,6 +207,12 @@ wss.on('connection', (ws, req) => {
         case 'update_marks':
           gameManager.updateMarks(ws, msg);
           break;
+        case 'player_chat':
+          gameManager.sendPlayerChat(ws, msg);
+          break;
+        case 'tease_board':
+          gameManager.teaseBoard(ws, msg);
+          break;
         case 'claim_bingo':
           gameManager.claimBingo(ws, msg);
           break;

@@ -59,6 +59,10 @@
     lastTickSecond: null,
     lastDrawnTurnSeen: 0,
 
+    // Live avatar chat & mini tease-board bubbles
+    playerBubbles: new Map(),
+    recentActivityOrder: [],
+
     // Web Vocabulary Manager state
     vocabTab: 'ภาษาไทย',
     vocabItems: [],
@@ -149,6 +153,14 @@
     btnHostSkip: $('btn-host-skip'),
     playBoardGrid: $('play-board-grid'),
     playAvatarsRow: $('play-avatars-row'),
+    myAvatarMenu: $('my-avatar-menu'),
+    btnActionChat: $('btn-action-chat'),
+    btnActionTease: $('btn-action-tease'),
+    quickChatBar: $('quick-chat-bar'),
+    quickChatPresets: $('quick-chat-presets'),
+    inputPlayChat: $('input-play-chat'),
+    btnSendChat: $('btn-send-chat'),
+    btnCloseChat: $('btn-close-chat'),
     btnClaimBingo: $('btn-claim-bingo'),
 
     // Modals
@@ -571,6 +583,20 @@
         showBingoCheckFailedModal(msg.attempt);
         break;
 
+      case 'chat_bubble':
+        if (msg.chat?.playerId) {
+          window.BingoSound.playPop();
+          setPlayerBubble(msg.chat.playerId, 'chat', msg.chat, 6500);
+        }
+        break;
+
+      case 'board_teased':
+        if (msg.tease?.playerId) {
+          window.BingoSound.playStamp();
+          setPlayerBubble(msg.tease.playerId, 'tease', msg.tease, 7500);
+        }
+        break;
+
       case 'bingo_won':
         window.BingoSound.playBingoFanfare();
         launchConfetti();
@@ -604,6 +630,7 @@
     }
 
     if (room.phase === 'setup') {
+      if (prevPhase && prevPhase !== 'setup') clearAllPlayerBubbles();
       dom.modalWinner.classList.add('hidden');
       switchView('setup');
       renderSetupView();
@@ -1191,22 +1218,189 @@
     }
   }
 
+  function closeAvatarMenus() {
+    dom.myAvatarMenu.classList.add('hidden');
+    dom.quickChatBar.classList.add('hidden');
+  }
+
+  function clearPlayerBubble(playerId) {
+    const existing = state.playerBubbles.get(playerId);
+    if (existing?.timerId) clearTimeout(existing.timerId);
+    state.playerBubbles.delete(playerId);
+  }
+
+  function clearAllPlayerBubbles() {
+    for (const entry of state.playerBubbles.values()) {
+      if (entry?.timerId) clearTimeout(entry.timerId);
+    }
+    state.playerBubbles.clear();
+    state.recentActivityOrder = [];
+    closeAvatarMenus();
+  }
+
+  function setPlayerBubble(playerId, kind, data, durationMs) {
+    clearPlayerBubble(playerId);
+
+    // Move active friend right into position #2 (immediately after our own avatar)
+    if (playerId !== state.playerId) {
+      state.recentActivityOrder = [
+        playerId,
+        ...state.recentActivityOrder.filter((id) => id !== playerId),
+      ];
+    }
+
+    const timerId = setTimeout(() => {
+      state.playerBubbles.delete(playerId);
+      renderPlayAvatars();
+    }, durationMs);
+
+    state.playerBubbles.set(playerId, { kind, data, timerId });
+    renderPlayAvatars();
+
+    // Gently bring position #1 (Me) and #2 (Latest Active Friend) into view
+    if (dom.playAvatarsRow) {
+      dom.playAvatarsRow.scrollTo({ left: 0, behavior: 'smooth' });
+    }
+  }
+
+  function getOrderedPlayAvatars(players) {
+    if (!Array.isArray(players)) return [];
+    const me = players.find((p) => p.id === state.playerId);
+    const others = players.filter((p) => p.id !== state.playerId);
+    const byId = new Map(others.map((p) => [p.id, p]));
+    const activeOrdered = [];
+    const seen = new Set();
+
+    for (const id of state.recentActivityOrder) {
+      const p = byId.get(id);
+      if (p && !seen.has(id)) {
+        activeOrdered.push(p);
+        seen.add(id);
+      }
+    }
+    for (const p of others) {
+      if (!seen.has(p.id)) {
+        activeOrdered.push(p);
+        seen.add(p.id);
+      }
+    }
+    return me ? [me, ...activeOrdered] : activeOrdered;
+  }
+
+  function buildTeaseBubbleInnerHtml(tease) {
+    const markedSet = new Set(tease.markedIndices || []);
+    const hotCellSet = new Set(tease.hotLineCells || []);
+    const waitingSet = new Set(tease.waitingCells || []);
+    const isSuperHot = tease.minRemaining <= 1;
+
+    let headText = `👀 จิ้ม ${tease.markedCount || markedSet.size} ช่อง`;
+    if (tease.zeroAwayCount > 0) {
+      headText = '🏆 ครบแถวแล้ว!';
+    } else if (tease.oneAwayCount >= 2) {
+      headText = `⚡ รอ ${tease.oneAwayCount} แนว!`;
+    } else if (tease.oneAwayCount === 1) {
+      headText = '🔥 รออีก 1 ช่อง!';
+    } else if (tease.minRemaining === 2) {
+      headText = '✨ เหลือ 2 ช่อง';
+    }
+
+    let cellsHtml = '';
+    for (let i = 0; i < 25; i++) {
+      const isFree = tease.freeCenter && i === 12;
+      const isMarked = markedSet.has(i);
+      const isWaiting = waitingSet.has(i);
+      const isHotMarked = isMarked && hotCellSet.has(i);
+      const cls = isWaiting
+        ? 'tease-cell is-waiting'
+        : isFree
+          ? 'tease-cell is-free'
+          : isHotMarked
+            ? 'tease-cell is-hot-marked'
+            : isMarked
+              ? 'tease-cell is-marked'
+              : 'tease-cell';
+      cellsHtml += `<span class="${cls}">${isFree ? '★' : ''}</span>`;
+    }
+
+    const linesSvg = (tease.hotLines || [])
+      .map((line) => {
+        if (!Array.isArray(line) || line.length < 5) return '';
+        const a = line[0];
+        const b = line[4];
+        const x1 = (a % 5) * 20 + 10;
+        const y1 = Math.floor(a / 5) * 20 + 10;
+        const x2 = (b % 5) * 20 + 10;
+        const y2 = Math.floor(b / 5) * 20 + 10;
+        const warmCls = isSuperHot ? '' : ' is-warm';
+        return `<line class="tease-line-stroke${warmCls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" />`;
+      })
+      .join('');
+
+    return `
+      <div class="tease-bubble-head">${headText}</div>
+      <div class="tease-mini-wrap">
+        <div class="tease-mini-grid">${cellsHtml}</div>
+        ${linesSvg ? `<svg class="tease-line-svg" viewBox="0 0 100 100" aria-hidden="true">${linesSvg}</svg>` : ''}
+      </div>
+    `;
+  }
+
   function renderPlayAvatars() {
     const room = state.room;
     if (!room) return;
     dom.playAvatarsRow.innerHTML = '';
 
-    for (const p of room.players) {
+    const ordered = getOrderedPlayAvatars(room.players);
+    ordered.forEach((p, idx) => {
+      const isMe = p.id === state.playerId;
       const isRoller = room.currentRollerId === p.id && room.phase === 'playing';
+      const bubble = state.playerBubbles.get(p.id);
+      const isActiveSecond = !isMe && idx === 1 && Boolean(bubble);
+
       const wrap = document.createElement('div');
-      wrap.className = `live-avatar-item${isRoller ? ' is-roller' : ''}`;
+      wrap.className = `live-avatar-item${isMe ? ' is-me' : ''}${isRoller ? ' is-roller' : ''}${isActiveSecond ? ' is-active-friend' : ''}`;
+      if (isMe) {
+        wrap.title = 'แตะเพื่อพิมพ์ข้อความหรือโชว์แผงยั่วเพื่อน';
+      }
+
       wrap.innerHTML = `
-        ${isRoller ? '<span class="roller-crown">👑</span>' : ''}
+        ${isRoller && !bubble ? '<span class="roller-crown">👑</span>' : ''}
         <div class="live-avatar-circle">${renderAvatarHtml(p.avatar, p.avatarImage, 'avatar-photo')}</div>
-        <span class="live-avatar-name">${escapeHtml(p.id === state.playerId ? 'คุณ' : p.name)}</span>
+        ${isMe ? '<span class="my-avatar-tap-badge" aria-hidden="true">💬</span>' : ''}
+        <span class="live-avatar-name">${escapeHtml(isMe ? 'คุณ' : p.name)}</span>
       `;
+
+      if (bubble) {
+        const bEl = document.createElement('div');
+        const alignCls = idx === 0 ? ' align-left' : '';
+        if (bubble.kind === 'chat') {
+          bEl.className = `player-bubble is-chat-bubble${alignCls}`;
+          bEl.textContent = bubble.data.text || '';
+        } else {
+          const hotCls = bubble.data.minRemaining <= 1 ? ' is-super-hot' : '';
+          bEl.className = `player-bubble is-tease-bubble${hotCls}${alignCls}`;
+          bEl.innerHTML = buildTeaseBubbleInnerHtml(bubble.data);
+        }
+        bEl.title = 'แตะเพื่อปิด';
+        bEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          clearPlayerBubble(p.id);
+          renderPlayAvatars();
+        });
+        wrap.appendChild(bEl);
+      }
+
+      if (isMe) {
+        wrap.addEventListener('click', (e) => {
+          e.stopPropagation();
+          window.BingoSound.playPop();
+          dom.quickChatBar.classList.add('hidden');
+          dom.myAvatarMenu.classList.toggle('hidden');
+        });
+      }
+
       dom.playAvatarsRow.appendChild(wrap);
-    }
+    });
   }
 
   function showWinnerModal(winner) {
@@ -1677,6 +1871,7 @@
       disconnectRoomWS();
       state.room = null;
       state.playerId = null;
+      clearAllPlayerBubbles();
       stopCountdownLoop();
       stopRouletteAnimation();
       switchView('lobby');
@@ -1908,7 +2103,59 @@
 
     dom.btnClaimBingo.addEventListener('click', () => {
       window.BingoSound.playPop();
+      closeAvatarMenus();
       sendWS({ type: 'claim_bingo', markedIndices: [...state.localMarked] });
+    });
+
+    // Live Avatar Menu: Quick Chat & Mini Tease Board
+    dom.btnActionChat.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.BingoSound.playPop();
+      dom.myAvatarMenu.classList.add('hidden');
+      dom.quickChatBar.classList.remove('hidden');
+      dom.inputPlayChat.focus();
+    });
+
+    dom.btnActionTease.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.BingoSound.playPop();
+      closeAvatarMenus();
+      sendWS({ type: 'tease_board', markedIndices: [...state.localMarked] });
+    });
+
+    dom.quickChatPresets.querySelectorAll('.qc-chip').forEach((chip) => {
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const text = (chip.dataset.text || chip.textContent || '').trim();
+        if (!text) return;
+        window.BingoSound.playPop();
+        sendWS({ type: 'player_chat', text });
+        dom.quickChatBar.classList.add('hidden');
+      });
+    });
+
+    dom.quickChatBar.addEventListener('submit', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const text = dom.inputPlayChat.value.trim();
+      if (!text) return;
+      window.BingoSound.playPop();
+      sendWS({ type: 'player_chat', text });
+      dom.inputPlayChat.value = '';
+      dom.quickChatBar.classList.add('hidden');
+    });
+
+    dom.btnCloseChat.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dom.quickChatBar.classList.add('hidden');
+    });
+
+    dom.myAvatarMenu.addEventListener('click', (e) => e.stopPropagation());
+    dom.quickChatBar.addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener('click', () => {
+      if (!dom.myAvatarMenu.classList.contains('hidden')) {
+        dom.myAvatarMenu.classList.add('hidden');
+      }
     });
 
     // Winner Modal

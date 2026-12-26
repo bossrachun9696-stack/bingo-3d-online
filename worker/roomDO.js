@@ -423,6 +423,12 @@ export class BingoRoomDO extends DurableObject {
         case 'update_marks':
           this.handleUpdateMarks(player, msg.markedIndices);
           break;
+        case 'player_chat':
+          this.handlePlayerChat(player, msg.text);
+          break;
+        case 'tease_board':
+          this.handleTeaseBoard(player, msg.markedIndices);
+          break;
         case 'claim_bingo':
           await this.handleClaimBingo(ws, player, msg.markedIndices);
           break;
@@ -798,6 +804,84 @@ export class BingoRoomDO extends DurableObject {
     if (this.room.settings.freeCenter && !clean.includes(12)) clean.push(12);
     player.markedIndices = clean;
     this.saveRoom();
+  }
+
+  handlePlayerChat(player, rawText) {
+    const text = String(rawText || '').replace(/\s+/g, ' ').trim().slice(0, 50);
+    if (!text) return;
+    const now = Date.now();
+    if (player.lastChatAt && now - player.lastChatAt < 1800) {
+      throw new Error('พิมพ์เร็วไปนิด รอสักครู่นะ');
+    }
+    player.lastChatAt = now;
+    this.saveRoom();
+
+    this.broadcastRaw({
+      type: 'chat_bubble',
+      chat: {
+        playerId: player.id,
+        name: player.name,
+        avatar: player.avatar,
+        avatarImage: player.avatarImage || null,
+        text,
+        sentAt: now,
+        expiresAt: now + 6500,
+      },
+    });
+  }
+
+  handleTeaseBoard(player, markedIndices) {
+    if (this.room.phase !== 'playing') {
+      throw new Error('โชว์แผงยั่วเพื่อนได้เฉพาะตอนกำลังเล่นเกมนะ');
+    }
+    const now = Date.now();
+    if (player.lastTeaseAt && now - player.lastTeaseAt < 5000) {
+      throw new Error('เพิ่งโชว์แผงไป รอสัก 5 วินาทีค่อยยั่วเพื่อนใหม่นะ');
+    }
+    if (Array.isArray(markedIndices)) {
+      this.handleUpdateMarks(player, markedIndices);
+    }
+
+    const markedSet = new Set(player.markedIndices);
+    if (this.room.settings.freeCenter) markedSet.add(12);
+
+    const lineInfos = WIN_LINES.map((line) => {
+      const missing = line.filter((idx) => !markedSet.has(idx));
+      return { line, missing };
+    });
+    const minRemaining = Math.min(...lineInfos.map((l) => l.missing.length));
+    const oneAwayCount = lineInfos.filter((l) => l.missing.length === 1).length;
+    const zeroAwayCount = lineInfos.filter((l) => l.missing.length === 0).length;
+    const hotInfos =
+      minRemaining <= 2 ? lineInfos.filter((l) => l.missing.length === minRemaining) : [];
+    const hotLines = hotInfos.map((l) => l.line);
+    const hotLineCells = [...new Set(hotLines.flat())];
+    const waitingCells = [...new Set(hotInfos.flatMap((l) => l.missing))];
+
+    player.lastTeaseAt = now;
+    this.saveRoom();
+
+    // Intentionally omits all numbers/words — only shares marked positions & hot lines
+    this.broadcastRaw({
+      type: 'board_teased',
+      tease: {
+        playerId: player.id,
+        name: player.name,
+        avatar: player.avatar,
+        avatarImage: player.avatarImage || null,
+        freeCenter: Boolean(this.room.settings.freeCenter),
+        markedIndices: [...markedSet],
+        markedCount: markedSet.size,
+        minRemaining,
+        oneAwayCount,
+        zeroAwayCount,
+        hotLines,
+        hotLineCells,
+        waitingCells,
+        sentAt: now,
+        expiresAt: now + 7500,
+      },
+    });
   }
 
   async handleClaimBingo(ws, player, markedIndices) {

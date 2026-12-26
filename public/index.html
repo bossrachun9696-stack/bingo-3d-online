@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600;700;800;900&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=5" />
+  <link rel="stylesheet" href="/styles.css?v=6" />
 </head>
 <body data-theme="neon">
   <!-- Decorative floating 3D bingo balls in background -->
@@ -385,8 +385,35 @@
         <div id="play-board-grid" class="bingo-grid"></div>
       </section>
 
-      <!-- Bottom Dock: Live Avatars + Giant 3D BINGO! Button -->
+      <!-- Bottom Dock: Live Avatars (with Speech & Mini Tease Bubbles) + Giant 3D BINGO! Button -->
       <section class="play-bottom-dock">
+        <!-- 2-Option Popover Menu when tapping YOUR OWN avatar -->
+        <div id="my-avatar-menu" class="my-avatar-menu hidden" role="menu" aria-label="เมนูโปรไฟล์ของคุณ">
+          <button id="btn-action-chat" type="button" class="avatar-menu-btn" role="menuitem">
+            <span class="am-icon">💬</span>
+            <span>พิมพ์ข้อความ</span>
+          </button>
+          <button id="btn-action-tease" type="button" class="avatar-menu-btn is-tease" role="menuitem">
+            <span class="am-icon">👀</span>
+            <span>โชว์แผงยั่วเพื่อน</span>
+          </button>
+        </div>
+
+        <!-- Compact Floating Quick Chat Bar (does not cover board!) -->
+        <form id="quick-chat-bar" class="quick-chat-bar hidden" autocomplete="off">
+          <div id="quick-chat-presets" class="quick-chat-presets">
+            <button type="button" class="qc-chip" data-text="🔥 รออีกช่องเดียว!">🔥 รออีกช่องเดียว!</button>
+            <button type="button" class="qc-chip" data-text="😱 เสียวมาก!">😱 เสียวมาก!</button>
+            <button type="button" class="qc-chip" data-text="😎 บิงแน่รอบนี้!">😎 บิงแน่รอบนี้!</button>
+            <button type="button" class="qc-chip" data-text="🙏 ออกเลขนี้ที!">🙏 ออกเลขนี้ที!</button>
+          </div>
+          <div class="quick-chat-input-row">
+            <input id="input-play-chat" type="text" maxlength="50" placeholder="พิมพ์ข้อความแซวเพื่อน..." />
+            <button id="btn-send-chat" type="submit" class="qc-send-btn">ส่ง</button>
+            <button id="btn-close-chat" type="button" class="qc-close-btn" aria-label="ปิด">✕</button>
+          </div>
+        </form>
+
         <div id="play-avatars-row" class="play-avatars-row"></div>
         <button id="btn-claim-bingo" class="bingo-cta-3d">
           <span class="bingo-cta-text">BINGO!</span>
@@ -642,6 +669,6 @@
   </div>
 
   <script src="/sound.js"></script>
-  <script src="/app.js?v=5"></script>
+  <script src="/app.js?v=6"></script>
 </body>
 </html>
