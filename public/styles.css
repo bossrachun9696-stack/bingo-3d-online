@@ -2351,6 +2351,157 @@ body[data-theme="toybox"] .vocab-act-btn.del {
   line-height: 1.45;
 }
 
+/* Profile Photos across Lobby, Chips, Avatars & Winner Modal */
+.avatar-picker-btn {
+  overflow: visible;
+}
+.avatar-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.avatar-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+.chip-avatar-photo {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: inline-block;
+  vertical-align: middle;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+}
+.winner-avatar-photo {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+  vertical-align: middle;
+  margin-right: 6px;
+  border: 2px solid #fde047;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+.live-avatar-circle {
+  overflow: hidden;
+}
+
+/* Profile Picker Modal */
+.profile-preview-stage {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px;
+  border-radius: 16px;
+  background: var(--seg-bg);
+  border: 1px solid var(--pill-border);
+}
+.profile-preview-circle {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  font-size: 42px;
+  flex-shrink: 0;
+  border: 3px solid #fde047;
+  background: var(--pill-bg);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+.profile-upload-actions {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.profile-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 7px;
+}
+.emoji-opt-btn {
+  aspect-ratio: 1 / 1;
+  border-radius: 13px;
+  border: 1.5px solid var(--pill-border);
+  background: var(--seg-bg);
+  font-size: 24px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+.emoji-opt-btn.active {
+  border-color: #fde047;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.55);
+  transform: scale(1.06);
+}
+
+/* In-Room Host Change-Mode Button & Modal */
+.setup-meta-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.btn-room-settings {
+  border: 1.5px solid #fde047;
+  background: linear-gradient(180deg, #ffe27a, #e5930b);
+  color: #361b00;
+  border-radius: 999px;
+  padding: 7px 11px;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #8a4b00;
+  white-space: nowrap;
+}
+.btn-room-settings:active {
+  transform: translateY(2px);
+}
+.rs-mode-grid .mode-card {
+  padding: 9px 6px;
+}
+.rs-mode-grid .mode-icon {
+  font-size: 22px;
+}
+.rs-mode-grid .mode-title {
+  font-size: 13.5px;
+}
+.rs-settings-list {
+  gap: 9px;
+}
+
+/* Non-Blocking Top Spotlight when it's YOUR turn to roll! */
+.caller-stage.is-my-turn {
+  border: 2.5px solid #fde047;
+  box-shadow:
+    var(--panel-shadow),
+    0 0 0 3px rgba(250, 204, 21, 0.28),
+    0 0 30px rgba(250, 204, 21, 0.55);
+  animation: spotlightPulse 1.6s ease-in-out infinite alternate;
+}
+@keyframes spotlightPulse {
+  from { box-shadow: var(--panel-shadow), 0 0 18px rgba(250, 204, 21, 0.4); }
+  to { box-shadow: var(--panel-shadow), 0 0 32px rgba(255, 138, 91, 0.72); }
+}
+.caller-stage.is-rolling .drawn-main-value {
+  opacity: 0.7;
+  transform: scale(0.96);
+  transition: opacity 0.2s, transform 0.2s;
+}
+.timer-bar-fill.is-review {
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+}
+
 @media (max-width: 390px) {
   .room-pill { padding: 4px 8px 4px 10px; gap: 4px; }
   .room-pill strong { font-size: 14.5px; }

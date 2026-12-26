@@ -1,7 +1,9 @@
 /**
  * BingoRoomDO — SQLite-backed Cloudflare Durable Object (1 DO per Room).
- * Uses WebSocket Hibernation API + Durable Object Alarms for zero-drift turn timers,
- * strict no-duplicate 5x5 board validation, random/fair turn caller, and 1-line Bingo verification.
+ * Supports custom profile photos, in-room live settings changes across rounds,
+ * smooth 3-stage pacing (1.2s cage spin -> 5s board review pause -> 1.8s roulette),
+ * relaxed turn timers (default unlimited / 30s / 45s / 60s), strict drawn-only locks,
+ * shared Bingo board verification, and persistent Thai/English Web Vocabulary CRUD.
  */
 
 import { DurableObject } from 'cloudflare:workers';
@@ -15,6 +17,11 @@ const WIN_LINES = [
   [0, 5, 10, 15, 20], [1, 6, 11, 16, 21], [2, 7, 12, 17, 22], [3, 8, 13, 18, 23], [4, 9, 14, 19, 24],
   [0, 6, 12, 18, 24], [4, 8, 12, 16, 20],
 ];
+
+const ROLL_SPIN_MS = 1200;
+const REVEAL_PAUSE_MS = 5000;
+const ROULETTE_MS_MULTI = 1800;
+const ROULETTE_MS_SOLO = 600;
 
 function shuffle(arr) {
   const copy = [...arr];
@@ -44,6 +51,14 @@ function cleanNickname(name) {
   return trimmed || `ผู้เล่น ${Math.floor(10 + Math.random() * 89)}`;
 }
 
+function sanitizeAvatarImage(img) {
+  if (typeof img !== 'string') return null;
+  const trimmed = img.trim();
+  if (!trimmed || trimmed.length > 48000) return null;
+  if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
 function createEmptyBoard(freeCenter) {
   const arr = new Array(25).fill(null);
   if (freeCenter) arr[12] = 'FREE';
@@ -71,9 +86,9 @@ function sanitizeSettings(raw = {}) {
   const mathShowAnswerInHistory = Boolean(raw.mathShowAnswerInHistory);
   const freeCenter = raw.freeCenter !== undefined ? Boolean(raw.freeCenter) : true;
   const turnMode = raw.turnMode === 'random' ? 'random' : 'fair';
-  const allowedTimers = [0, 15, 20, 30];
-  const parsedTimer = Number(raw.turnSeconds);
-  const turnSeconds = allowedTimers.includes(parsedTimer) ? parsedTimer : 20;
+  const allowedTimers = [0, 30, 45, 60];
+  const parsedTimer = raw.turnSeconds === undefined ? 0 : Number(raw.turnSeconds);
+  const turnSeconds = allowedTimers.includes(parsedTimer) ? parsedTimer : 0;
   const showEnglishHints = Boolean(raw.showEnglishHints);
   const customSheetId =
     typeof raw.customSheetId === 'string' && raw.customSheetId.trim() ? raw.customSheetId.trim() : null;
@@ -154,9 +169,7 @@ export class BingoRoomDO extends DurableObject {
     const rows = this.ctx.storage.sql
       .exec('SELECT tab_name, items_json, updated_at FROM vocab_tabs WHERE tab_name = ?', target)
       .toArray();
-    if (rows.length === 0) {
-      throw new Error(`ไม่พบหมวดคำศัพท์ "${target}"`);
-    }
+    if (rows.length === 0) throw new Error(`ไม่พบหมวดคำศัพท์ "${target}"`);
     const items = JSON.parse(rows[0].items_json);
     return {
       tabName: rows[0].tab_name,
@@ -201,11 +214,9 @@ export class BingoRoomDO extends DurableObject {
     const items = [...data.items];
     const idx = items.findIndex((i) => i.word === prev);
     if (idx === -1) throw new Error(`ไม่พบคำศัพท์ "${prev}"`);
-
-    const duplicate = items.some(
-      (i, k) => k !== idx && i.word.toLowerCase() === cleanWord.toLowerCase()
-    );
-    if (duplicate) throw new Error(`มีคำศัพท์ "${cleanWord}" อยู่แล้ว ห้ามซ้ำกัน`);
+    if (items.some((i, k) => k !== idx && i.word.toLowerCase() === cleanWord.toLowerCase())) {
+      throw new Error(`มีคำศัพท์ "${cleanWord}" อยู่แล้ว ห้ามซ้ำกัน`);
+    }
 
     items[idx] = { word: cleanWord, hint: cleanHint };
     this.ctx.storage.sql.exec(
@@ -236,24 +247,21 @@ export class BingoRoomDO extends DurableObject {
   sampleVocab75(tabName) {
     const data = this.getVocabTab(tabName);
     if (data.items.length < 75) {
-      throw new Error(
-        `หมวด "${tabName}" มีคำศัพท์เพียง ${data.items.length} คำ (ต้องมีอย่างน้อย 75 คำเพื่อเริ่มเล่น)`
-      );
+      throw new Error(`หมวด "${tabName}" มีคำศัพท์เพียง ${data.items.length} คำ (ต้องมีอย่างน้อย 75 คำ)`);
     }
-    const picked = shuffle(data.items).slice(0, 75);
-    return picked.map((item, idx) => ({
-      id: `w_${idx}_${item.word}`,
-      label: item.word,
-      hint: item.hint || '',
-      value: item.word,
-    }));
+    return shuffle(data.items)
+      .slice(0, 75)
+      .map((item, idx) => ({
+        id: `w_${idx}_${item.word}`,
+        label: item.word,
+        hint: item.hint || '',
+        value: item.word,
+      }));
   }
 
   loadRoom() {
     const rows = this.ctx.storage.sql.exec('SELECT data FROM room_state WHERE id = 1').toArray();
-    if (rows.length > 0) {
-      this.room = JSON.parse(rows[0].data);
-    }
+    if (rows.length > 0) this.room = JSON.parse(rows[0].data);
   }
 
   saveRoom() {
@@ -271,8 +279,7 @@ export class BingoRoomDO extends DurableObject {
       const tabName = mode.slice(6);
       if (!customSheetId && this.env?.BINGO_ROOM) {
         try {
-          const vocabStub = this.env.BINGO_ROOM.getByName('__VOCAB_STORE__');
-          return await vocabStub.sampleVocab75(tabName);
+          return await this.env.BINGO_ROOM.getByName('__VOCAB_STORE__').sampleVocab75(tabName);
         } catch {
           // Fall back to Google Sheets if tab isn't in built-in store
         }
@@ -282,8 +289,7 @@ export class BingoRoomDO extends DurableObject {
     throw new Error('โหมดการเล่นไม่ถูกต้อง');
   }
 
-  // RPC: Initialize a brand-new Bingo room
-  async initRoom(code, { name, avatar, settings }) {
+  async initRoom(code, { name, avatar, avatarImage, settings }) {
     const cleanSettings = sanitizeSettings(settings);
     const pool = await this.buildPool(cleanSettings.mode, cleanSettings.customSheetId);
     const playerId = generateId();
@@ -291,6 +297,7 @@ export class BingoRoomDO extends DurableObject {
       id: playerId,
       name: cleanNickname(name),
       avatar: avatar || AVATARS[0],
+      avatarImage: sanitizeAvatarImage(avatarImage),
       connected: true,
       ready: false,
       board: createEmptyBoard(cleanSettings.freeCenter),
@@ -310,9 +317,11 @@ export class BingoRoomDO extends DurableObject {
       lastMathOp: null,
       players: { [playerId]: player },
       turnBag: [],
-      turnState: 'idle',
+      turnState: 'idle', // 'idle' | 'selecting' | 'waiting_roll' | 'rolling' | 'revealing'
       currentRollerId: null,
       turnDeadlineAt: null,
+      revealEndsAt: null,
+      pendingRollByName: null,
       pendingAlarmAction: null,
       winner: null,
       roundNumber: 1,
@@ -324,11 +333,8 @@ export class BingoRoomDO extends DurableObject {
     return { code, playerId, room: this.serializeRoom(playerId) };
   }
 
-  // RPC: Join an existing Bingo room
-  async joinRoom({ name, avatar }) {
-    if (!this.room) {
-      throw new Error('ไม่พบห้องรหัสนี้ กรุณาตรวจสอบรหัสห้องอีกครั้ง');
-    }
+  async joinRoom({ name, avatar, avatarImage }) {
+    if (!this.room) throw new Error('ไม่พบห้องรหัสนี้ กรุณาตรวจสอบรหัสห้องอีกครั้ง');
     const existingPlayers = Object.values(this.room.players);
     const usedAvatars = new Set(existingPlayers.map((p) => p.avatar));
     const pickedAvatar =
@@ -339,6 +345,7 @@ export class BingoRoomDO extends DurableObject {
       id: playerId,
       name: cleanNickname(name),
       avatar: pickedAvatar,
+      avatarImage: sanitizeAvatarImage(avatarImage),
       connected: true,
       ready: false,
       board: createEmptyBoard(this.room.settings.freeCenter),
@@ -357,13 +364,11 @@ export class BingoRoomDO extends DurableObject {
     this.broadcastRoomState({
       type: 'toast',
       level: 'info',
-      message: `${player.avatar} ${player.name} เข้าห้องมาแล้ว!`,
+      message: `${player.name} เข้าห้องมาแล้ว!`,
     });
-
     return { code: this.room.code, playerId, room: this.serializeRoom(playerId) };
   }
 
-  // WebSocket Upgrade Handler
   async fetch(request) {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected WebSocket upgrade', { status: 426 });
@@ -382,14 +387,8 @@ export class BingoRoomDO extends DurableObject {
     this.room.players[playerId].connected = true;
     this.saveRoom();
 
-    server.send(
-      JSON.stringify({
-        type: 'room_state',
-        room: this.serializeRoom(playerId),
-      })
-    );
+    server.send(JSON.stringify({ type: 'room_state', room: this.serializeRoom(playerId) }));
     this.broadcastRoomState();
-
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -411,6 +410,9 @@ export class BingoRoomDO extends DurableObject {
       switch (msg.type) {
         case 'update_board':
           this.handleUpdateBoard(player, msg);
+          break;
+        case 'update_settings':
+          await this.handleUpdateSettings(player, msg.settings || {});
           break;
         case 'start_game':
           await this.handleStartGame(player);
@@ -441,19 +443,14 @@ export class BingoRoomDO extends DurableObject {
 
   async webSocketClose(ws) {
     const attachment = ws.deserializeAttachment() || {};
-    if (attachment.playerId) {
-      await this.handleDisconnect(attachment.playerId);
-    }
+    if (attachment.playerId) await this.handleDisconnect(attachment.playerId);
   }
 
   async webSocketError(ws) {
     const attachment = ws.deserializeAttachment() || {};
-    if (attachment.playerId) {
-      await this.handleDisconnect(attachment.playerId);
-    }
+    if (attachment.playerId) await this.handleDisconnect(attachment.playerId);
   }
 
-  // Single DO Alarm driving roulette transition, turn timeout, and reveal pause
   async alarm() {
     if (!this.room || this.room.phase !== 'playing') return;
     const action = this.room.pendingAlarmAction;
@@ -463,10 +460,14 @@ export class BingoRoomDO extends DurableObject {
       await this.startTurnSelection();
     } else if (action === 'finish_roulette') {
       await this.finishTurnSelection();
+    } else if (action === 'complete_roll') {
+      const byName = this.room.pendingRollByName || 'ระบบ';
+      this.room.pendingRollByName = null;
+      await this.executeDraw(byName);
     } else if (action === 'auto_roll_timeout') {
       if (this.room.turnState === 'waiting_roll') {
         const roller = this.room.players[this.room.currentRollerId];
-        await this.executeDraw(`${roller?.name || 'ระบบ'} (สุ่มอัตโนมัติ)`);
+        await this.beginRollAnimation(`${roller?.name || 'ระบบ'} (สุ่มอัตโนมัติ)`);
       }
     }
   }
@@ -539,6 +540,46 @@ export class BingoRoomDO extends DurableObject {
     this.broadcastRoomState();
   }
 
+  async handleUpdateSettings(player, newSettings) {
+    if (this.room.hostId !== player.id) {
+      throw new Error('เฉพาะหัวหน้าห้องเท่านั้นที่เปลี่ยนตั้งค่าห้องได้');
+    }
+    if (this.room.phase !== 'setup') {
+      throw new Error('เปลี่ยนโหมด/ตั้งค่าได้เฉพาะช่วงเตรียมพร้อมก่อนเริ่มเกม');
+    }
+
+    const prevMode = this.room.settings.mode;
+    const prevFree = this.room.settings.freeCenter;
+    const merged = sanitizeSettings({ ...this.room.settings, ...newSettings });
+
+    let resetBoards = false;
+    if (merged.mode !== prevMode || merged.customSheetId !== this.room.settings.customSheetId) {
+      this.room.pool = await this.buildPool(merged.mode, merged.customSheetId);
+      resetBoards = true;
+      for (const p of Object.values(this.room.players)) {
+        p.board = createEmptyBoard(merged.freeCenter);
+        p.markedIndices = merged.freeCenter ? [12] : [];
+        p.ready = false;
+      }
+    } else if (merged.freeCenter !== prevFree) {
+      resetBoards = true;
+      for (const p of Object.values(this.room.players)) {
+        p.board[12] = merged.freeCenter ? 'FREE' : null;
+        p.markedIndices = merged.freeCenter ? [12] : [];
+        p.ready = false;
+      }
+    }
+
+    this.room.settings = merged;
+    this.saveRoom();
+
+    this.broadcastRoomState({
+      type: 'settings_updated',
+      resetBoards,
+      message: '⚙️ หัวหน้าห้องอัปเดตโหมด/ตั้งค่าห้องแล้ว!',
+    });
+  }
+
   async handleStartGame(player) {
     if (this.room.hostId !== player.id) throw new Error('เฉพาะหัวหน้าห้องเท่านั้นที่กดเริ่มเกมได้');
     if (this.room.phase !== 'setup') throw new Error('เกมกำลังดำเนินอยู่แล้ว');
@@ -548,8 +589,7 @@ export class BingoRoomDO extends DurableObject {
 
     const autoFilledNames = [];
     for (const p of connected) {
-      const check = this.validateBoard(p.board);
-      if (!check.ok) {
+      if (!this.validateBoard(p.board).ok) {
         p.board = generateAutoBoard(this.room.pool, this.room.settings.freeCenter, p.board);
         autoFilledNames.push(p.name);
       }
@@ -564,11 +604,13 @@ export class BingoRoomDO extends DurableObject {
     this.room.lastMathOp = null;
     this.room.turnBag = [];
     this.room.winner = null;
+    this.room.revealEndsAt = null;
+    this.room.pendingRollByName = null;
     this.room.pendingAlarmAction = 'select_next_roller';
     this.saveRoom();
 
     this.broadcastRoomState({ type: 'game_started', autoFilledNames });
-    await this.ctx.storage.setAlarm(Date.now() + 600);
+    await this.ctx.storage.setAlarm(Date.now() + 800);
   }
 
   pickNextRoller() {
@@ -594,6 +636,7 @@ export class BingoRoomDO extends DurableObject {
       this.room.turnState = 'idle';
       this.room.currentRollerId = null;
       this.room.turnDeadlineAt = null;
+      this.room.revealEndsAt = null;
       this.saveRoom();
       this.broadcastRoomState({
         type: 'toast',
@@ -609,6 +652,7 @@ export class BingoRoomDO extends DurableObject {
     this.room.turnState = 'selecting';
     this.room.currentRollerId = chosen.id;
     this.room.turnDeadlineAt = null;
+    this.room.revealEndsAt = null;
     this.room.pendingAlarmAction = 'finish_roulette';
     this.saveRoom();
 
@@ -618,10 +662,16 @@ export class BingoRoomDO extends DurableObject {
       chosenPlayerId: chosen.id,
       chosenPlayerName: chosen.name,
       chosenPlayerAvatar: chosen.avatar,
-      candidates: connected.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar })),
+      chosenPlayerAvatarImage: chosen.avatarImage || null,
+      candidates: connected.map((p) => ({
+        id: p.id,
+        name: p.name,
+        avatar: p.avatar,
+        avatarImage: p.avatarImage || null,
+      })),
     });
 
-    const delayMs = connected.length > 1 ? 1300 : 450;
+    const delayMs = connected.length > 1 ? ROULETTE_MS_MULTI : ROULETTE_MS_SOLO;
     await this.ctx.storage.setAlarm(Date.now() + delayMs);
   }
 
@@ -653,14 +703,32 @@ export class BingoRoomDO extends DurableObject {
 
   async handleRollItem(player, hostOverride) {
     if (this.room.phase !== 'playing') throw new Error('เกมยังไม่ได้เริ่มหรือจบไปแล้ว');
-    if (this.room.turnState !== 'waiting_roll') throw new Error('กรุณารอสักครู่ กำลังสุ่มรอบถัดไป');
+    if (this.room.turnState !== 'waiting_roll') {
+      throw new Error('รอสักครู่ ให้เพื่อนๆ เช็กกระดานให้เสร็จก่อนนะ');
+    }
 
     const isRoller = this.room.currentRollerId === player.id;
     const isHostSkip = hostOverride && this.room.hostId === player.id;
     if (!isRoller && !isHostSkip) throw new Error('ตานี้ยังไม่ถึงคิวคุณกดสุ่มนะ');
 
     const rollerLabel = isRoller ? player.name : `${player.name} (หัวหน้าห้องสุ่มแทน)`;
-    await this.executeDraw(rollerLabel);
+    await this.beginRollAnimation(rollerLabel);
+  }
+
+  async beginRollAnimation(drawnByName) {
+    if (this.room.phase !== 'playing' || this.room.drawDeck.length === 0) return;
+    this.room.turnState = 'rolling';
+    this.room.turnDeadlineAt = null;
+    this.room.pendingRollByName = drawnByName;
+    this.room.pendingAlarmAction = 'complete_roll';
+    this.saveRoom();
+
+    this.broadcastRoomState({
+      type: 'item_rolling',
+      drawnByName,
+    });
+
+    await this.ctx.storage.setAlarm(Date.now() + ROLL_SPIN_MS);
   }
 
   async executeDraw(drawnByName) {
@@ -701,15 +769,17 @@ export class BingoRoomDO extends DurableObject {
     this.room.history.push(entry);
     this.room.turnState = 'revealing';
     this.room.turnDeadlineAt = null;
+    this.room.revealEndsAt = Date.now() + REVEAL_PAUSE_MS;
     this.room.pendingAlarmAction = 'select_next_roller';
     this.saveRoom();
 
     this.broadcastRoomState({
       type: 'item_drawn',
       entry: this.serializeHistoryEntry(entry),
+      revealEndsAt: this.room.revealEndsAt,
     });
 
-    await this.ctx.storage.setAlarm(Date.now() + 2500);
+    await this.ctx.storage.setAlarm(this.room.revealEndsAt);
   }
 
   handleUpdateMarks(player, markedIndices) {
@@ -772,6 +842,7 @@ export class BingoRoomDO extends DurableObject {
           playerId: player.id,
           name: player.name,
           avatar: player.avatar,
+          avatarImage: player.avatarImage || null,
           message: reason,
           board: boardLabels,
           markedIndices: [...markedSet],
@@ -785,11 +856,13 @@ export class BingoRoomDO extends DurableObject {
     this.room.phase = 'finished';
     this.room.turnState = 'idle';
     this.room.turnDeadlineAt = null;
+    this.room.revealEndsAt = null;
     this.room.pendingAlarmAction = null;
     this.room.winner = {
       playerId: player.id,
       name: player.name,
       avatar: player.avatar,
+      avatarImage: player.avatarImage || null,
       winningLine,
       winningLabels: winningLine.map((idx) => boardLabels[idx]),
       board: boardLabels,
@@ -815,6 +888,8 @@ export class BingoRoomDO extends DurableObject {
     this.room.turnState = 'idle';
     this.room.currentRollerId = null;
     this.room.turnDeadlineAt = null;
+    this.room.revealEndsAt = null;
+    this.room.pendingRollByName = null;
     this.room.pendingAlarmAction = null;
     this.room.winner = null;
     this.room.roundNumber += 1;
@@ -829,13 +904,12 @@ export class BingoRoomDO extends DurableObject {
     this.broadcastRoomState({
       type: 'toast',
       level: 'success',
-      message: `เริ่มรอบที่ ${this.room.roundNumber} แล้ว! สุ่มชุด 75 ตัวใหม่เรียบร้อย`,
+      message: `เริ่มรอบที่ ${this.room.roundNumber} แล้ว! เพื่อนอยู่ครบทุกคน (หัวหน้าห้องเปลี่ยนโหมดได้จากปุ่มตั้งค่า)`,
     });
   }
 
   async handleDisconnect(playerId) {
     if (!this.room || !this.room.players[playerId]) return;
-    // Only mark disconnected if player has no other open sockets
     const otherSockets = this.ctx.getWebSockets().filter((s) => {
       const att = s.deserializeAttachment() || {};
       return att.playerId === playerId && s.readyState === 1;
@@ -862,7 +936,7 @@ export class BingoRoomDO extends DurableObject {
       this.room.turnState === 'waiting_roll'
     ) {
       this.room.pendingAlarmAction = 'select_next_roller';
-      await this.ctx.storage.setAlarm(Date.now() + 800);
+      await this.ctx.storage.setAlarm(Date.now() + 900);
     }
 
     this.saveRoom();
@@ -906,11 +980,13 @@ export class BingoRoomDO extends DurableObject {
       turnState: this.room.turnState,
       currentRollerId: this.room.currentRollerId,
       turnDeadlineAt: this.room.turnDeadlineAt,
+      revealEndsAt: this.room.revealEndsAt,
       winner: this.room.winner,
       players: this.getConnectedPlayers().map((p) => ({
         id: p.id,
         name: p.name,
         avatar: p.avatar,
+        avatarImage: p.avatarImage || null,
         ready: p.ready,
         isHost: p.id === this.room.hostId,
         filledCount: p.board.filter((c) => c && c !== 'FREE').length,
@@ -920,6 +996,7 @@ export class BingoRoomDO extends DurableObject {
             id: me.id,
             name: me.name,
             avatar: me.avatar,
+            avatarImage: me.avatarImage || null,
             ready: me.ready,
             board: me.board,
             markedIndices: me.markedIndices,

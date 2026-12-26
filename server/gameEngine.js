@@ -84,15 +84,23 @@ class BingoGameManager {
     throw new Error('โหมดการเล่นไม่ถูกต้อง');
   }
 
+  sanitizeAvatarImage(img) {
+    if (typeof img !== 'string') return null;
+    const trimmed = img.trim();
+    if (!trimmed || trimmed.length > 48000) return null;
+    if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) return null;
+    return trimmed;
+  }
+
   sanitizeSettings(raw = {}) {
     const mode = typeof raw.mode === 'string' && raw.mode.trim() ? raw.mode.trim() : 'numbers';
     const mathDifficulty = raw.mathDifficulty === 'easy' ? 'easy' : 'all';
     const mathShowAnswerInHistory = Boolean(raw.mathShowAnswerInHistory);
     const freeCenter = raw.freeCenter !== undefined ? Boolean(raw.freeCenter) : true;
     const turnMode = raw.turnMode === 'random' ? 'random' : 'fair';
-    const allowedTimers = [0, 15, 20, 30];
-    const parsedTimer = Number(raw.turnSeconds);
-    const turnSeconds = allowedTimers.includes(parsedTimer) ? parsedTimer : 20;
+    const allowedTimers = [0, 30, 45, 60];
+    const parsedTimer = raw.turnSeconds === undefined ? 0 : Number(raw.turnSeconds);
+    const turnSeconds = allowedTimers.includes(parsedTimer) ? parsedTimer : 0;
     const showEnglishHints = Boolean(raw.showEnglishHints);
     const customSheetId = typeof raw.customSheetId === 'string' && raw.customSheetId.trim()
       ? raw.customSheetId.trim()
@@ -110,7 +118,7 @@ class BingoGameManager {
     };
   }
 
-  async createRoom(ws, { name, avatar, settings }) {
+  async createRoom(ws, { name, avatar, avatarImage, settings }) {
     const cleanName = this.cleanNickname(name);
     const cleanSettings = this.sanitizeSettings(settings);
     const pool = await this.buildPoolForMode(cleanSettings.mode, cleanSettings.customSheetId);
@@ -121,6 +129,7 @@ class BingoGameManager {
       id: playerId,
       name: cleanName,
       avatar: avatar || AVATARS[0],
+      avatarImage: this.sanitizeAvatarImage(avatarImage),
       ws,
       connected: true,
       ready: false,
@@ -142,9 +151,10 @@ class BingoGameManager {
       lastMathOp: null,
       players: new Map([[playerId, player]]),
       turnBag: [],
-      turnState: 'idle', // 'idle' | 'selecting' | 'waiting_roll' | 'revealing'
+      turnState: 'idle', // 'idle' | 'selecting' | 'waiting_roll' | 'rolling' | 'revealing'
       currentRollerId: null,
       turnDeadlineAt: null,
+      revealEndsAt: null,
       turnTimer: null,
       nextTurnTimer: null,
       winner: null,
@@ -165,7 +175,7 @@ class BingoGameManager {
     return room;
   }
 
-  joinRoom(ws, { code, name, avatar }) {
+  joinRoom(ws, { code, name, avatar, avatarImage }) {
     const normalizedCode = String(code || '').trim().toUpperCase();
     const room = this.rooms.get(normalizedCode);
     if (!room) {
@@ -182,6 +192,7 @@ class BingoGameManager {
       id: playerId,
       name: cleanName,
       avatar: pickedAvatar,
+      avatarImage: this.sanitizeAvatarImage(avatarImage),
       ws,
       connected: true,
       ready: false,
@@ -210,20 +221,20 @@ class BingoGameManager {
     this.broadcastRoomState(room, {
       type: 'toast',
       level: 'info',
-      message: `${player.avatar} ${player.name} เข้าห้องมาแล้ว!`,
+      message: `${player.name} เข้าห้องมาแล้ว!`,
     });
   }
 
-  async createRoomHttp({ name, avatar, settings }) {
+  async createRoomHttp({ name, avatar, avatarImage, settings }) {
     const fakeWs = {};
-    const room = await this.createRoom(fakeWs, { name, avatar, settings });
+    const room = await this.createRoom(fakeWs, { name, avatar, avatarImage, settings });
     const playerId = fakeWs._playerId;
     return { code: room.code, playerId, room: this.serializeRoom(room, playerId) };
   }
 
-  joinRoomHttp(code, { name, avatar }) {
+  joinRoomHttp(code, { name, avatar, avatarImage }) {
     const fakeWs = {};
-    this.joinRoom(fakeWs, { code, name, avatar });
+    this.joinRoom(fakeWs, { code, name, avatar, avatarImage });
     const room = this.rooms.get(fakeWs._roomCode);
     const playerId = fakeWs._playerId;
     return { code: room.code, playerId, room: this.serializeRoom(room, playerId) };
@@ -811,6 +822,7 @@ class BingoGameManager {
       turnState: room.turnState,
       currentRollerId: room.currentRollerId,
       turnDeadlineAt: room.turnDeadlineAt,
+      revealEndsAt: room.revealEndsAt || null,
       winner: room.winner,
       players: [...room.players.values()]
         .filter((p) => p.connected)
@@ -818,6 +830,7 @@ class BingoGameManager {
           id: p.id,
           name: p.name,
           avatar: p.avatar,
+          avatarImage: p.avatarImage || null,
           ready: p.ready,
           isHost: p.id === room.hostId,
           filledCount: p.board.filter((c) => c && c !== 'FREE').length,
@@ -827,6 +840,7 @@ class BingoGameManager {
             id: me.id,
             name: me.name,
             avatar: me.avatar,
+            avatarImage: me.avatarImage || null,
             ready: me.ready,
             board: me.board,
             markedIndices: me.markedIndices,

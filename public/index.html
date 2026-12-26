@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600;700;800;900&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=4" />
+  <link rel="stylesheet" href="/styles.css?v=5" />
 </head>
 <body data-theme="neon">
   <!-- Decorative floating 3D bingo balls in background -->
@@ -94,9 +94,9 @@
       <!-- Player Profile + Create/Join Tabs -->
       <section class="panel-3d profile-panel">
         <div class="profile-row">
-          <button id="btn-cycle-avatar" class="avatar-picker-btn" title="กดเปลี่ยนอวตาร">
-            <span id="lobby-avatar">👦</span>
-            <span class="avatar-edit-dot">✎</span>
+          <button id="btn-cycle-avatar" class="avatar-picker-btn" title="แตะเพื่อใส่รูปโปรไฟล์หรือเลือกอวตาร">
+            <span id="lobby-avatar" class="avatar-inner">👦</span>
+            <span class="avatar-edit-dot">📷</span>
           </button>
           <div class="nickname-wrap">
             <label for="input-nickname" class="field-label">ชื่อผู้เล่น</label>
@@ -167,10 +167,10 @@
               <span class="setting-title">⏱️ จับเวลาต่อตา</span>
             </div>
             <div class="seg-control" id="seg-turn-timer">
-              <button type="button" class="seg-btn" data-value="15">15 วิ</button>
-              <button type="button" class="seg-btn active" data-value="20">20 วิ</button>
+              <button type="button" class="seg-btn active" data-value="0">ไม่จำกัด</button>
               <button type="button" class="seg-btn" data-value="30">30 วิ</button>
-              <button type="button" class="seg-btn" data-value="0">ไม่จำกัด</button>
+              <button type="button" class="seg-btn" data-value="45">45 วิ</button>
+              <button type="button" class="seg-btn" data-value="60">60 วิ</button>
             </div>
           </div>
 
@@ -202,7 +202,7 @@
             <div class="settings-row">
               <div class="setting-info">
                 <span class="setting-title">💡 แสดงคำแปล/คำใบ้ตอนสุ่ม</span>
-                <span class="setting-desc">แสดงข้อความจากคอลัมน์ B ใน Google Sheets</span>
+                <span class="setting-desc">แสดงคำแปล/หมวดย่อยตอนสุ่มคำศัพท์</span>
               </div>
               <label class="toggle-3d">
                 <input id="setting-vocab-hint" type="checkbox" />
@@ -214,7 +214,7 @@
 
         <!-- Sheet Status Strip -->
         <div class="sheet-status-bar">
-          <span id="sheet-status-text">📊 กำลังเชื่อมคลังคำศัพท์ Google Sheets...</span>
+          <span id="sheet-status-text">📊 กำลังเชื่อมคลังคำศัพท์...</span>
           <a id="sheet-open-link" href="#" target="_blank" rel="noopener noreferrer" class="sheet-link-btn">เปิดชีต ↗</a>
         </div>
 
@@ -240,9 +240,14 @@
             <div class="setup-mode-badge" id="setup-mode-badge">โหมดการเล่น</div>
             <div class="setup-progress-text" id="setup-progress-text">จัดกระดาน: 0 / 24 ช่อง</div>
           </div>
-          <button id="btn-copy-invite" class="invite-btn-3d">
-            <span>🔗 ชวนเพื่อน</span>
-          </button>
+          <div class="setup-meta-btns">
+            <button id="btn-open-room-settings" class="btn-room-settings hidden" title="เปลี่ยนโหมดหรือตั้งค่าห้องโดยเพื่อนยังอยู่ครบ">
+              <span>⚙️ เปลี่ยนโหมด</span>
+            </button>
+            <button id="btn-copy-invite" class="invite-btn-3d">
+              <span>🔗 ชวนเพื่อน</span>
+            </button>
+          </div>
         </div>
 
         <!-- Connected Players & Ready Status -->
@@ -436,46 +441,109 @@
   </div>
 
   <!-- ===================================================== -->
-  <!-- MODAL: CENTER-SCREEN YOUR TURN ROLL POPUP             -->
+  <!-- MODAL: PROFILE PHOTO & AVATAR PICKER                  -->
   <!-- ===================================================== -->
-  <div id="modal-my-turn" class="modal-backdrop my-turn-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="my-turn-title">
-    <div class="modal-card my-turn-card panel-3d">
-      <div class="my-turn-cage-wrap">
-        <div class="stage-cage-3d is-spinning" aria-hidden="true">
-          <div class="stage-cage-sphere">
-            <span class="sc-wire w1"></span>
-            <span class="sc-wire w2"></span>
-            <span class="sc-wire w3"></span>
-            <span class="sc-ball sb1"></span>
-            <span class="sc-ball sb2"></span>
-            <span class="sc-ball sb3"></span>
-            <span class="sc-ball sb4"></span>
+  <div id="modal-profile" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-profile-title">
+    <div class="modal-card profile-modal-card panel-3d">
+      <div class="modal-header">
+        <h3 id="modal-profile-title">📷 รูปโปรไฟล์ & อวตาร</h3>
+        <button id="btn-close-profile" class="icon-btn-sm" aria-label="ปิด">✕</button>
+      </div>
+
+      <div class="profile-preview-stage">
+        <div id="profile-preview-circle" class="profile-preview-circle">👦</div>
+        <div class="profile-upload-actions">
+          <input id="input-profile-file" type="file" accept="image/*" class="hidden" />
+          <button id="btn-upload-photo" type="button" class="btn-3d btn-amber">
+            📷 เลือกรูปจากเครื่อง / ถ่ายรูป
+          </button>
+          <button id="btn-remove-photo" type="button" class="btn-3d btn-ghost-small hidden">
+            🗑️ ลบรูป (กลับไปใช้อวตาร)
+          </button>
+        </div>
+      </div>
+
+      <div class="modal-divider"></div>
+      <p class="modal-desc">หรือเลือกอวตารน่ารักๆ ด้านล่าง:</p>
+      <div id="profile-emoji-grid" class="profile-emoji-grid"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================== -->
+  <!-- MODAL: IN-ROOM HOST SETTINGS (CHANGE MODE SAME ROOM)  -->
+  <!-- ===================================================== -->
+  <div id="modal-room-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-rs-title">
+    <div class="modal-card panel-3d">
+      <div class="modal-header">
+        <h3 id="modal-rs-title">⚙️ เปลี่ยนโหมด & ตั้งค่าห้อง</h3>
+        <button id="btn-close-rs" class="icon-btn-sm" aria-label="ปิด">✕</button>
+      </div>
+      <p class="modal-desc">เพื่อนทุกคนจะยังอยู่ในห้องเดิม และอัปเดตโหมดพร้อมกันทันที</p>
+
+      <div id="rs-mode-grid" class="mode-grid rs-mode-grid"></div>
+
+      <div class="settings-panel rs-settings-list">
+        <div class="settings-row">
+          <div class="setting-info">
+            <span class="setting-title">⭐ ช่องกลาง FREE</span>
           </div>
-          <div class="stage-cage-stand"></div>
+          <label class="toggle-3d">
+            <input id="rs-free-center" type="checkbox" checked />
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="settings-row">
+          <div class="setting-info">
+            <span class="setting-title">🎲 สุ่มคนกด</span>
+          </div>
+          <div class="seg-control" id="rs-turn-mode">
+            <button type="button" class="seg-btn active" data-value="fair">วนครบทุกคน</button>
+            <button type="button" class="seg-btn" data-value="random">สุ่มอิสระ</button>
+          </div>
+        </div>
+
+        <div class="settings-row">
+          <div class="setting-info">
+            <span class="setting-title">⏱️ จับเวลา</span>
+          </div>
+          <div class="seg-control" id="rs-turn-timer">
+            <button type="button" class="seg-btn active" data-value="0">ไม่จำกัด</button>
+            <button type="button" class="seg-btn" data-value="30">30 วิ</button>
+            <button type="button" class="seg-btn" data-value="45">45 วิ</button>
+            <button type="button" class="seg-btn" data-value="60">60 วิ</button>
+          </div>
+        </div>
+
+        <div id="rs-math-extra" class="extra-settings hidden">
+          <div class="settings-row">
+            <div class="setting-info"><span class="setting-title">🧮 ระดับโจทย์</span></div>
+            <div class="seg-control" id="rs-math-diff">
+              <button type="button" class="seg-btn active" data-value="all">ครบ + − × ÷</button>
+              <button type="button" class="seg-btn" data-value="easy">ป.ต้น (+ −)</button>
+            </div>
+          </div>
+          <div class="settings-row">
+            <div class="setting-info"><span class="setting-title">👁️ โชว์เฉลยในประวัติ</span></div>
+            <label class="toggle-3d">
+              <input id="rs-math-answer" type="checkbox" />
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </label>
+          </div>
+        </div>
+
+        <div id="rs-vocab-extra" class="extra-settings hidden">
+          <div class="settings-row">
+            <div class="setting-info"><span class="setting-title">💡 โชว์คำแปล/คำใบ้</span></div>
+            <label class="toggle-3d">
+              <input id="rs-vocab-hint" type="checkbox" />
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </label>
+          </div>
         </div>
       </div>
 
-      <div class="my-turn-pill">🔥 ตานี้ตาคุณ!</div>
-      <h2 id="my-turn-title" class="my-turn-title">ถึงคิวคุณกดสุ่มแล้ว!</h2>
-      <p class="my-turn-desc">กดปุ่มด้านล่างเพื่อสุ่มให้เพื่อนทุกคนในห้อง</p>
-
-      <div id="my-turn-timer-wrap" class="my-turn-timer-wrap">
-        <div class="my-turn-timer-row">
-          <span>เวลาที่เหลือ</span>
-          <strong id="my-turn-countdown">20 วิ</strong>
-        </div>
-        <div class="timer-bar-track">
-          <div id="my-turn-timer-fill" class="timer-bar-fill" style="width: 100%"></div>
-        </div>
-      </div>
-
-      <button id="btn-modal-roll-now" class="cta-btn-3d cta-coral my-turn-roll-btn">
-        <span>🎲 กดสุ่มเลย!</span>
-      </button>
-
-      <button id="btn-modal-roll-minimize" class="btn-3d btn-ghost-small">
-        ย่อลงชั่วคราว (ดูตารางก่อน)
-      </button>
+      <button id="btn-save-rs" class="cta-btn-3d cta-gold">✓ บันทึกและอัปเดตทั้งห้อง</button>
     </div>
   </div>
 
@@ -498,7 +566,7 @@
       </div>
 
       <div class="winner-actions">
-        <button id="btn-new-round" class="cta-btn-3d cta-gold hidden">🔄 เล่นรอบใหม่ (สุ่ม 75 ตัวใหม่)</button>
+        <button id="btn-new-round" class="cta-btn-3d cta-gold hidden">🔄 เล่นรอบใหม่ (อยู่ห้องเดิม • เปลี่ยนโหมดได้)</button>
         <div id="winner-wait-host" class="waiting-banner hidden">กำลังรอหัวหน้าห้องกดเริ่มรอบใหม่...</div>
         <button id="btn-winner-close" class="btn-3d btn-ghost-small">ดูหน้ากระดาน</button>
       </div>
@@ -574,6 +642,6 @@
   </div>
 
   <script src="/sound.js"></script>
-  <script src="/app.js?v=4"></script>
+  <script src="/app.js?v=5"></script>
 </body>
 </html>
