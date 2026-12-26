@@ -41,11 +41,11 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-async function serveEdgeAsset(pathname) {
+async function serveEdgeAsset(pathname, search = '') {
   const route = STATIC_ROUTES[pathname] || STATIC_ROUTES['/index.html'];
-  const upstreamUrl = `${GITHUB_RAW_BASE}/${route.file}`;
+  const upstreamUrl = `${GITHUB_RAW_BASE}/${route.file}${search}`;
   const upstream = await fetch(upstreamUrl, {
-    cf: { cacheEverything: true, cacheTtl: 120 },
+    cf: { cacheEverything: true, cacheTtl: route.file === 'index.html' ? 15 : 120 },
   });
   if (!upstream.ok) {
     return new Response(`Asset unavailable (${upstream.status})`, { status: 502 });
@@ -54,7 +54,7 @@ async function serveEdgeAsset(pathname) {
     status: 200,
     headers: {
       'Content-Type': route.contentType,
-      'Cache-Control': route.file === 'index.html' ? 'public, max-age=60' : 'public, max-age=120',
+      'Cache-Control': route.file === 'index.html' ? 'no-cache' : 'public, max-age=120',
     },
   });
 }
@@ -117,6 +117,6 @@ export default {
       return stub.fetch(request);
     }
 
-    return serveEdgeAsset(pathname);
+    return serveEdgeAsset(pathname, url.search);
   },
 };
