@@ -1,5 +1,6 @@
 /**
- * BINGO 3D Online — HTTP + WebSocket Server
+ * BINGO 3D Online — HTTP + WebSocket Server (Node.js local / VPS runtime)
+ * Uses the exact same REST + per-room WebSocket protocol as the Cloudflare Worker.
  */
 
 const http = require('http');
@@ -33,6 +34,24 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 1024 * 1024) reject(new Error('Body too large'));
+    });
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
 function serveStatic(req, res, pathname) {
   const safePath = pathname === '/' ? '/index.html' : pathname;
   const resolved = path.resolve(PUBLIC_DIR, `.${safePath}`);
@@ -44,7 +63,6 @@ function serveStatic(req, res, pathname) {
 
   fs.stat(resolved, (err, stats) => {
     if (err || !stats.isFile()) {
-      // SPA fallback to index.html for invite links like /?room=B7K4
       const indexPath = path.join(PUBLIC_DIR, 'index.html');
       fs.readFile(indexPath, (readErr, data) => {
         if (readErr) {
@@ -76,10 +94,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/health') {
-    return sendJson(res, 200, {
-      ok: true,
-      rooms: gameManager.rooms.size,
-    });
+    return sendJson(res, 200, { ok: true, rooms: gameManager.rooms.size, runtime: 'node' });
   }
 
   if (pathname === '/api/categories') {
@@ -87,12 +102,30 @@ const server = http.createServer(async (req, res) => {
       const refresh = urlObj.searchParams.get('refresh') === '1';
       const sheetId = urlObj.searchParams.get('sheetId') || null;
       const categories = await getCategories(refresh, sheetId);
-      return sendJson(res, 200, {
-        ...categories,
-        avatars: AVATARS,
-      });
+      return sendJson(res, 200, { ...categories, avatars: AVATARS });
     } catch (err) {
       return sendJson(res, 500, { error: err.message });
+    }
+  }
+
+  if (pathname === '/api/rooms' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const result = await gameManager.createRoomHttp(body);
+      return sendJson(res, 201, result);
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
+  }
+
+  const joinMatch = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]{3,8})\/join$/);
+  if (joinMatch && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const result = gameManager.joinRoomHttp(joinMatch[1].toUpperCase(), body);
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 404, { error: err.message });
     }
   }
 
@@ -101,11 +134,26 @@ const server = http.createServer(async (req, res) => {
 
 const wss = new WebSocketServer({ server });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
   ws.isAlive = true;
   ws.on('pong', () => {
     ws.isAlive = true;
   });
+
+  // Attach socket to room/player if connected via /ws/:code?playerId=...
+  const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const wsMatch = urlObj.pathname.match(/^\/ws\/([A-Za-z0-9]{3,8})$/);
+  if (wsMatch) {
+    const code = wsMatch[1].toUpperCase();
+    const playerId = urlObj.searchParams.get('playerId');
+    try {
+      gameManager.attachSocket(ws, code, playerId);
+    } catch (err) {
+      ws.send(JSON.stringify({ type: 'error', message: err.message }));
+      ws.close();
+      return;
+    }
+  }
 
   ws.on('message', async (raw) => {
     let msg;
@@ -164,7 +212,6 @@ wss.on('connection', (ws) => {
   });
 });
 
-// Heartbeat to detect dropped mobile sockets cleanly
 const heartbeat = setInterval(() => {
   for (const ws of wss.clients) {
     if (ws.isAlive === false) {

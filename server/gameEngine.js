@@ -214,6 +214,37 @@ class BingoGameManager {
     });
   }
 
+  async createRoomHttp({ name, avatar, settings }) {
+    const fakeWs = {};
+    const room = await this.createRoom(fakeWs, { name, avatar, settings });
+    const playerId = fakeWs._playerId;
+    return { code: room.code, playerId, room: this.serializeRoom(room, playerId) };
+  }
+
+  joinRoomHttp(code, { name, avatar }) {
+    const fakeWs = {};
+    this.joinRoom(fakeWs, { code, name, avatar });
+    const room = this.rooms.get(fakeWs._roomCode);
+    const playerId = fakeWs._playerId;
+    return { code: room.code, playerId, room: this.serializeRoom(room, playerId) };
+  }
+
+  attachSocket(ws, code, playerId) {
+    const room = this.rooms.get(code);
+    if (!room) throw new Error(`ไม่พบห้องรหัส "${code}"`);
+    const player = room.players.get(playerId);
+    if (!player) throw new Error('ไม่พบข้อมูลผู้เล่นในห้อง');
+    player.ws = ws;
+    player.connected = true;
+    ws._roomCode = code;
+    ws._playerId = playerId;
+    this.sendToPlayer(player, {
+      type: 'room_state',
+      room: this.serializeRoom(room, playerId),
+    });
+    this.broadcastRoomState(room);
+  }
+
   cleanNickname(name) {
     const trimmed = String(name || '').trim().slice(0, 18);
     return trimmed || `ผู้เล่น ${Math.floor(10 + Math.random() * 89)}`;

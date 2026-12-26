@@ -270,11 +270,28 @@
   }
 
   // =========================================================================
-  // WEBSOCKET CONNECTION
+  // WEBSOCKET CONNECTION (PER-ROOM DURABLE OBJECT / NODE ROUTING)
   // =========================================================================
-  function connectWS() {
+  function disconnectRoomWS() {
+    state.intentionalClose = true;
+    state.connected = false;
+    state.pendingActions = [];
+    if (state.ws) {
+      try {
+        state.ws.close(1000, 'Leave room');
+      } catch {
+        // ignore
+      }
+      state.ws = null;
+    }
+  }
+
+  function connectRoomWS(roomCode, playerId) {
+    disconnectRoomWS();
+    state.intentionalClose = false;
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}`);
+    const url = `${protocol}//${window.location.host}/ws/${encodeURIComponent(roomCode)}?playerId=${encodeURIComponent(playerId)}`;
+    const ws = new WebSocket(url);
     state.ws = ws;
 
     ws.addEventListener('open', () => {
@@ -296,19 +313,25 @@
 
     ws.addEventListener('close', () => {
       state.connected = false;
-      setTimeout(() => {
-        if (!state.connected) connectWS();
-      }, 2000);
+      if (!state.intentionalClose && state.room && state.playerId) {
+        const code = state.room.code;
+        const pid = state.playerId;
+        setTimeout(() => {
+          if (!state.intentionalClose && !state.connected && state.room?.code === code) {
+            connectRoomWS(code, pid);
+          }
+        }, 1800);
+      }
     });
   }
 
   function sendWS(payload) {
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify(payload));
-    } else {
+    } else if (state.room && state.playerId) {
       state.pendingActions.push(payload);
       if (!state.ws || state.ws.readyState === WebSocket.CLOSED) {
-        connectWS();
+        connectRoomWS(state.room.code, state.playerId);
       }
     }
   }
@@ -1123,6 +1146,7 @@
     dom.btnHome.addEventListener('click', () => {
       if (state.room && !confirm('ต้องการออกจากห้องนี้กลับไปหน้าหลักไหม?')) return;
       sendWS({ type: 'leave_room' });
+      disconnectRoomWS();
       state.room = null;
       state.playerId = null;
       stopCountdownLoop();
@@ -1178,29 +1202,46 @@
     });
 
     // Create Room
-    dom.btnCreateRoom.addEventListener('click', () => {
+    dom.btnCreateRoom.addEventListener('click', async () => {
       window.BingoSound.playPop();
       const name = dom.inputNickname.value.trim() || 'น้องบิงโก';
       localStorage.setItem('bingo3d_nickname', name);
-      sendWS({
-        type: 'create_room',
-        name,
-        avatar: AVATARS[state.avatarIndex],
-        settings: {
-          mode: state.selectedMode,
-          freeCenter: dom.settingFreeCenter.checked,
-          turnMode: state.turnMode,
-          turnSeconds: state.turnSeconds,
-          mathDifficulty: state.mathDifficulty,
-          mathShowAnswerInHistory: dom.settingMathAnswer.checked,
-          showEnglishHints: dom.settingVocabHint.checked,
-          customSheetId: state.customSheetId || null,
-        },
-      });
+      dom.btnCreateRoom.disabled = true;
+      try {
+        const res = await fetch('/api/rooms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            avatar: AVATARS[state.avatarIndex],
+            settings: {
+              mode: state.selectedMode,
+              freeCenter: dom.settingFreeCenter.checked,
+              turnMode: state.turnMode,
+              turnSeconds: state.turnSeconds,
+              mathDifficulty: state.mathDifficulty,
+              mathShowAnswerInHistory: dom.settingMathAnswer.checked,
+              showEnglishHints: dom.settingVocabHint.checked,
+              customSheetId: state.customSheetId || null,
+            },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'สร้างห้องไม่สำเร็จ');
+        state.playerId = data.playerId;
+        state.lastDrawnTurnSeen = 0;
+        syncRoomState(data.room, true);
+        connectRoomWS(data.code, data.playerId);
+      } catch (err) {
+        window.BingoSound.playError();
+        showToast(err.message || 'สร้างห้องไม่สำเร็จ', 'error');
+      } finally {
+        dom.btnCreateRoom.disabled = false;
+      }
     });
 
     // Join Room
-    dom.btnJoinRoom.addEventListener('click', () => {
+    dom.btnJoinRoom.addEventListener('click', async () => {
       const code = dom.inputRoomCode.value.trim().toUpperCase();
       if (!code) {
         showToast('กรุณากรอกรหัสห้อง 4 ตัวอักษรก่อนนะ', 'warning');
@@ -1209,12 +1250,28 @@
       window.BingoSound.playPop();
       const name = dom.inputNickname.value.trim() || 'เพื่อนบิงโก';
       localStorage.setItem('bingo3d_nickname', name);
-      sendWS({
-        type: 'join_room',
-        code,
-        name,
-        avatar: AVATARS[state.avatarIndex],
-      });
+      dom.btnJoinRoom.disabled = true;
+      try {
+        const res = await fetch(`/api/rooms/${encodeURIComponent(code)}/join`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            avatar: AVATARS[state.avatarIndex],
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'ไม่พบห้องรหัสนี้');
+        state.playerId = data.playerId;
+        state.lastDrawnTurnSeen = 0;
+        syncRoomState(data.room, true);
+        connectRoomWS(data.code, data.playerId);
+      } catch (err) {
+        window.BingoSound.playError();
+        showToast(err.message || 'เข้าห้องไม่สำเร็จ', 'error');
+      } finally {
+        dom.btnJoinRoom.disabled = false;
+      }
     });
     dom.inputRoomCode.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') dom.btnJoinRoom.click();
@@ -1301,7 +1358,6 @@
     }
 
     initEvents();
-    connectWS();
     loadCategories(false);
   }
 

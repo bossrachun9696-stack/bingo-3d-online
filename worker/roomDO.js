@@ -1,0 +1,774 @@
+/**
+ * BingoRoomDO — SQLite-backed Cloudflare Durable Object (1 DO per Room).
+ * Uses WebSocket Hibernation API + Durable Object Alarms for zero-drift turn timers,
+ * strict no-duplicate 5x5 board validation, random/fair turn caller, and 1-line Bingo verification.
+ */
+
+import { DurableObject } from 'cloudflare:workers';
+import { generateMathProblem } from './mathGen.js';
+import { sample75WordsFromTab } from './sheets.js';
+
+export const AVATARS = ['👦', '👧', '🦊', '🐱', '🐶', '🐼', '🐰', '🦁', '🐸', '🤖', '🦄', '🐨'];
+
+const WIN_LINES = [
+  [0, 1, 2, 3, 4], [5, 6, 7, 8, 9], [10, 11, 12, 13, 14], [15, 16, 17, 18, 19], [20, 21, 22, 23, 24],
+  [0, 5, 10, 15, 20], [1, 6, 11, 16, 21], [2, 7, 12, 17, 22], [3, 8, 13, 18, 23], [4, 9, 14, 19, 24],
+  [0, 6, 12, 18, 24], [4, 8, 12, 16, 20],
+];
+
+function shuffle(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function generateId() {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function createNumberPool() {
+  const pool = [];
+  for (let n = 1; n <= 75; n++) {
+    pool.push({ id: String(n), label: String(n), hint: '', value: n });
+  }
+  return pool;
+}
+
+function cleanNickname(name) {
+  const trimmed = String(name || '').trim().slice(0, 18);
+  return trimmed || `ผู้เล่น ${Math.floor(10 + Math.random() * 89)}`;
+}
+
+function createEmptyBoard(freeCenter) {
+  const arr = new Array(25).fill(null);
+  if (freeCenter) arr[12] = 'FREE';
+  return arr;
+}
+
+function generateAutoBoard(pool, freeCenter, existingBoard = null) {
+  const board = existingBoard ? [...existingBoard] : createEmptyBoard(freeCenter);
+  if (freeCenter) board[12] = 'FREE';
+  else if (board[12] === 'FREE') board[12] = null;
+
+  const used = new Set(board.filter((id) => id && id !== 'FREE'));
+  const available = shuffle(pool.map((item) => item.id).filter((id) => !used.has(id)));
+  let cursor = 0;
+  for (let i = 0; i < 25; i++) {
+    if (freeCenter && i === 12) continue;
+    if (!board[i] || board[i] === 'FREE') board[i] = available[cursor++];
+  }
+  return board;
+}
+
+function sanitizeSettings(raw = {}) {
+  const mode = typeof raw.mode === 'string' && raw.mode.trim() ? raw.mode.trim() : 'numbers';
+  const mathDifficulty = raw.mathDifficulty === 'easy' ? 'easy' : 'all';
+  const mathShowAnswerInHistory = Boolean(raw.mathShowAnswerInHistory);
+  const freeCenter = raw.freeCenter !== undefined ? Boolean(raw.freeCenter) : true;
+  const turnMode = raw.turnMode === 'random' ? 'random' : 'fair';
+  const allowedTimers = [0, 15, 20, 30];
+  const parsedTimer = Number(raw.turnSeconds);
+  const turnSeconds = allowedTimers.includes(parsedTimer) ? parsedTimer : 20;
+  const showEnglishHints = Boolean(raw.showEnglishHints);
+  const customSheetId =
+    typeof raw.customSheetId === 'string' && raw.customSheetId.trim() ? raw.customSheetId.trim() : null;
+
+  return {
+    mode,
+    mathDifficulty,
+    mathShowAnswerInHistory,
+    freeCenter,
+    turnMode,
+    turnSeconds,
+    showEnglishHints,
+    customSheetId,
+  };
+}
+
+export class BingoRoomDO extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.room = null;
+    ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS room_state (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          data TEXT NOT NULL
+        )
+      `);
+      this.loadRoom();
+    });
+  }
+
+  loadRoom() {
+    const rows = this.ctx.storage.sql.exec('SELECT data FROM room_state WHERE id = 1').toArray();
+    if (rows.length > 0) {
+      this.room = JSON.parse(rows[0].data);
+    }
+  }
+
+  saveRoom() {
+    if (!this.room) return;
+    this.room.updatedAt = Date.now();
+    this.ctx.storage.sql.exec(
+      'INSERT OR REPLACE INTO room_state (id, data) VALUES (1, ?)',
+      JSON.stringify(this.room)
+    );
+  }
+
+  async buildPool(mode, customSheetId) {
+    if (mode === 'numbers' || mode === 'math') return createNumberPool();
+    if (mode.startsWith('sheet:')) {
+      return await sample75WordsFromTab(mode.slice(6), customSheetId);
+    }
+    throw new Error('โหมดการเล่นไม่ถูกต้อง');
+  }
+
+  // RPC: Initialize a brand-new Bingo room
+  async initRoom(code, { name, avatar, settings }) {
+    const cleanSettings = sanitizeSettings(settings);
+    const pool = await this.buildPool(cleanSettings.mode, cleanSettings.customSheetId);
+    const playerId = generateId();
+    const player = {
+      id: playerId,
+      name: cleanNickname(name),
+      avatar: avatar || AVATARS[0],
+      connected: true,
+      ready: false,
+      board: createEmptyBoard(cleanSettings.freeCenter),
+      markedIndices: cleanSettings.freeCenter ? [12] : [],
+      joinedAt: Date.now(),
+    };
+
+    this.room = {
+      code,
+      hostId: playerId,
+      phase: 'setup',
+      settings: cleanSettings,
+      pool,
+      drawDeck: [],
+      drawnIds: [],
+      history: [],
+      lastMathOp: null,
+      players: { [playerId]: player },
+      turnBag: [],
+      turnState: 'idle',
+      currentRollerId: null,
+      turnDeadlineAt: null,
+      pendingAlarmAction: null,
+      winner: null,
+      roundNumber: 1,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this.saveRoom();
+    await this.ctx.storage.deleteAlarm();
+    return { code, playerId, room: this.serializeRoom(playerId) };
+  }
+
+  // RPC: Join an existing Bingo room
+  async joinRoom({ name, avatar }) {
+    if (!this.room) {
+      throw new Error('ไม่พบห้องรหัสนี้ กรุณาตรวจสอบรหัสห้องอีกครั้ง');
+    }
+    const existingPlayers = Object.values(this.room.players);
+    const usedAvatars = new Set(existingPlayers.map((p) => p.avatar));
+    const pickedAvatar =
+      avatar || AVATARS.find((a) => !usedAvatars.has(a)) || AVATARS[existingPlayers.length % AVATARS.length];
+    const playerId = generateId();
+
+    const player = {
+      id: playerId,
+      name: cleanNickname(name),
+      avatar: pickedAvatar,
+      connected: true,
+      ready: false,
+      board: createEmptyBoard(this.room.settings.freeCenter),
+      markedIndices: this.room.settings.freeCenter ? [12] : [],
+      joinedAt: Date.now(),
+    };
+
+    if (this.room.phase === 'playing') {
+      player.board = generateAutoBoard(this.room.pool, this.room.settings.freeCenter);
+      player.ready = true;
+    }
+
+    this.room.players[playerId] = player;
+    this.saveRoom();
+
+    this.broadcastRoomState({
+      type: 'toast',
+      level: 'info',
+      message: `${player.avatar} ${player.name} เข้าห้องมาแล้ว!`,
+    });
+
+    return { code: this.room.code, playerId, room: this.serializeRoom(playerId) };
+  }
+
+  // WebSocket Upgrade Handler
+  async fetch(request) {
+    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response('Expected WebSocket upgrade', { status: 426 });
+    }
+    const url = new URL(request.url);
+    const playerId = url.searchParams.get('playerId');
+    if (!this.room || !playerId || !this.room.players[playerId]) {
+      return new Response('Room or player not found', { status: 404 });
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ playerId });
+
+    this.room.players[playerId].connected = true;
+    this.saveRoom();
+
+    server.send(
+      JSON.stringify({
+        type: 'room_state',
+        room: this.serializeRoom(playerId),
+      })
+    );
+    this.broadcastRoomState();
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, raw) {
+    if (!this.room) return;
+    const attachment = ws.deserializeAttachment() || {};
+    const playerId = attachment.playerId;
+    const player = this.room.players[playerId];
+    if (!player) return;
+
+    let msg;
+    try {
+      msg = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw));
+    } catch {
+      return;
+    }
+
+    try {
+      switch (msg.type) {
+        case 'update_board':
+          this.handleUpdateBoard(player, msg);
+          break;
+        case 'start_game':
+          await this.handleStartGame(player);
+          break;
+        case 'roll_item':
+          await this.handleRollItem(player, Boolean(msg.hostOverride));
+          break;
+        case 'update_marks':
+          this.handleUpdateMarks(player, msg.markedIndices);
+          break;
+        case 'claim_bingo':
+          await this.handleClaimBingo(ws, player, msg.markedIndices);
+          break;
+        case 'new_round':
+          await this.handleNewRound(player);
+          break;
+        case 'leave_room':
+          await this.handleDisconnect(playerId);
+          ws.close(1000, 'Left room');
+          break;
+        default:
+          break;
+      }
+    } catch (err) {
+      ws.send(JSON.stringify({ type: 'error', message: err.message || 'เกิดข้อผิดพลาด' }));
+    }
+  }
+
+  async webSocketClose(ws) {
+    const attachment = ws.deserializeAttachment() || {};
+    if (attachment.playerId) {
+      await this.handleDisconnect(attachment.playerId);
+    }
+  }
+
+  async webSocketError(ws) {
+    const attachment = ws.deserializeAttachment() || {};
+    if (attachment.playerId) {
+      await this.handleDisconnect(attachment.playerId);
+    }
+  }
+
+  // Single DO Alarm driving roulette transition, turn timeout, and reveal pause
+  async alarm() {
+    if (!this.room || this.room.phase !== 'playing') return;
+    const action = this.room.pendingAlarmAction;
+    this.room.pendingAlarmAction = null;
+
+    if (action === 'select_next_roller') {
+      await this.startTurnSelection();
+    } else if (action === 'finish_roulette') {
+      await this.finishTurnSelection();
+    } else if (action === 'auto_roll_timeout') {
+      if (this.room.turnState === 'waiting_roll') {
+        const roller = this.room.players[this.room.currentRollerId];
+        await this.executeDraw(`${roller?.name || 'ระบบ'} (สุ่มอัตโนมัติ)`);
+      }
+    }
+  }
+
+  getConnectedPlayers() {
+    return Object.values(this.room.players).filter((p) => p.connected);
+  }
+
+  getPoolMap() {
+    return new Map(this.room.pool.map((item) => [item.id, item]));
+  }
+
+  validateBoard(board) {
+    if (!Array.isArray(board) || board.length !== 25) {
+      return { ok: false, error: 'กระดานต้องมีครบ 25 ช่อง' };
+    }
+    const poolMap = this.getPoolMap();
+    const seen = new Set();
+    const requiredUnique = this.room.settings.freeCenter ? 24 : 25;
+
+    for (let i = 0; i < 25; i++) {
+      const cell = board[i];
+      if (this.room.settings.freeCenter && i === 12) {
+        if (cell !== 'FREE') return { ok: false, error: 'ช่องตรงกลางต้องเป็น FREE' };
+        continue;
+      }
+      if (!cell || cell === 'FREE') {
+        return { ok: false, error: `กรุณาเลือกคำ/ตัวเลขให้ครบทุกช่อง (ขาดช่องที่ ${i + 1})` };
+      }
+      if (!poolMap.has(cell)) {
+        return { ok: false, error: 'พบตัวเลขหรือคำศัพท์ที่ไม่ได้อยู่ในชุด 75 ตัวของรอบนี้' };
+      }
+      if (seen.has(cell)) {
+        return { ok: false, error: 'พบตัวเลขหรือคำศัพท์ซ้ำกันในกระดาน! ห้ามใส่ซ้ำกัน' };
+      }
+      seen.add(cell);
+    }
+    if (seen.size !== requiredUnique) {
+      return { ok: false, error: `ต้องมีตัวเลข/คำศัพท์ไม่ซ้ำกันครบ ${requiredUnique} ช่อง` };
+    }
+    return { ok: true };
+  }
+
+  handleUpdateBoard(player, { board, ready }) {
+    if (this.room.phase !== 'setup') throw new Error('ไม่สามารถแก้กระดานระหว่างเล่นเกมได้');
+    const poolMap = this.getPoolMap();
+
+    if (Array.isArray(board) && board.length === 25) {
+      const seen = new Set();
+      player.board = board.map((cell, idx) => {
+        if (this.room.settings.freeCenter && idx === 12) return 'FREE';
+        if (!cell || cell === 'FREE' || !poolMap.has(cell) || seen.has(cell)) return null;
+        seen.add(cell);
+        return cell;
+      });
+    }
+
+    if (ready === true) {
+      const check = this.validateBoard(player.board);
+      if (!check.ok) {
+        player.ready = false;
+        throw new Error(check.error);
+      }
+      player.ready = true;
+    } else if (ready === false) {
+      player.ready = false;
+    }
+
+    this.saveRoom();
+    this.broadcastRoomState();
+  }
+
+  async handleStartGame(player) {
+    if (this.room.hostId !== player.id) throw new Error('เฉพาะหัวหน้าห้องเท่านั้นที่กดเริ่มเกมได้');
+    if (this.room.phase !== 'setup') throw new Error('เกมกำลังดำเนินอยู่แล้ว');
+
+    const connected = this.getConnectedPlayers();
+    if (connected.length === 0) throw new Error('ไม่มีผู้เล่นในห้อง');
+
+    const autoFilledNames = [];
+    for (const p of connected) {
+      const check = this.validateBoard(p.board);
+      if (!check.ok) {
+        p.board = generateAutoBoard(this.room.pool, this.room.settings.freeCenter, p.board);
+        autoFilledNames.push(p.name);
+      }
+      p.ready = true;
+      p.markedIndices = this.room.settings.freeCenter ? [12] : [];
+    }
+
+    this.room.phase = 'playing';
+    this.room.drawDeck = shuffle(this.room.pool);
+    this.room.drawnIds = [];
+    this.room.history = [];
+    this.room.lastMathOp = null;
+    this.room.turnBag = [];
+    this.room.winner = null;
+    this.room.pendingAlarmAction = 'select_next_roller';
+    this.saveRoom();
+
+    this.broadcastRoomState({ type: 'game_started', autoFilledNames });
+    await this.ctx.storage.setAlarm(Date.now() + 600);
+  }
+
+  pickNextRoller() {
+    const connected = this.getConnectedPlayers();
+    if (connected.length === 0) return null;
+
+    if (this.room.settings.turnMode === 'random') {
+      return connected[Math.floor(Math.random() * connected.length)];
+    }
+
+    const connectedIds = new Set(connected.map((p) => p.id));
+    this.room.turnBag = (this.room.turnBag || []).filter((id) => connectedIds.has(id));
+    if (this.room.turnBag.length === 0) {
+      this.room.turnBag = shuffle(connected.map((p) => p.id));
+    }
+    const nextId = this.room.turnBag.shift();
+    return this.room.players[nextId] || connected[0];
+  }
+
+  async startTurnSelection() {
+    if (this.room.phase !== 'playing') return;
+    if (this.room.drawDeck.length === 0) {
+      this.room.turnState = 'idle';
+      this.room.currentRollerId = null;
+      this.room.turnDeadlineAt = null;
+      this.saveRoom();
+      this.broadcastRoomState({
+        type: 'toast',
+        level: 'warning',
+        message: 'สุ่มครบทั้ง 75 ตัวแล้ว! ตรวจกระดานและกด BINGO ได้เลย',
+      });
+      return;
+    }
+
+    const chosen = this.pickNextRoller();
+    if (!chosen) return;
+
+    this.room.turnState = 'selecting';
+    this.room.currentRollerId = chosen.id;
+    this.room.turnDeadlineAt = null;
+    this.room.pendingAlarmAction = 'finish_roulette';
+    this.saveRoom();
+
+    const connected = this.getConnectedPlayers();
+    this.broadcastRaw({
+      type: 'turn_selecting',
+      chosenPlayerId: chosen.id,
+      chosenPlayerName: chosen.name,
+      chosenPlayerAvatar: chosen.avatar,
+      candidates: connected.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar })),
+    });
+
+    const delayMs = connected.length > 1 ? 1300 : 450;
+    await this.ctx.storage.setAlarm(Date.now() + delayMs);
+  }
+
+  async finishTurnSelection() {
+    if (this.room.phase !== 'playing') return;
+    const roller = this.room.players[this.room.currentRollerId];
+    if (!roller || !roller.connected) {
+      await this.startTurnSelection();
+      return;
+    }
+
+    const seconds = this.room.settings.turnSeconds;
+    this.room.turnState = 'waiting_roll';
+    this.room.turnDeadlineAt = seconds > 0 ? Date.now() + seconds * 1000 : null;
+    this.room.pendingAlarmAction = seconds > 0 ? 'auto_roll_timeout' : null;
+    this.saveRoom();
+
+    this.broadcastRoomState({
+      type: 'turn_ready',
+      currentRollerId: roller.id,
+      currentRollerName: roller.name,
+      turnDeadlineAt: this.room.turnDeadlineAt,
+    });
+
+    if (seconds > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + seconds * 1000 + 300);
+    }
+  }
+
+  async handleRollItem(player, hostOverride) {
+    if (this.room.phase !== 'playing') throw new Error('เกมยังไม่ได้เริ่มหรือจบไปแล้ว');
+    if (this.room.turnState !== 'waiting_roll') throw new Error('กรุณารอสักครู่ กำลังสุ่มรอบถัดไป');
+
+    const isRoller = this.room.currentRollerId === player.id;
+    const isHostSkip = hostOverride && this.room.hostId === player.id;
+    if (!isRoller && !isHostSkip) throw new Error('ตานี้ยังไม่ถึงคิวคุณกดสุ่มนะ');
+
+    const rollerLabel = isRoller ? player.name : `${player.name} (หัวหน้าห้องสุ่มแทน)`;
+    await this.executeDraw(rollerLabel);
+  }
+
+  async executeDraw(drawnByName) {
+    if (this.room.phase !== 'playing' || this.room.drawDeck.length === 0) return;
+
+    const item = this.room.drawDeck.shift();
+    this.room.drawnIds.push(item.id);
+    const turn = this.room.history.length + 1;
+
+    let display = item.label;
+    let answer = item.label;
+    let op = null;
+
+    if (this.room.settings.mode === 'math') {
+      const problem = generateMathProblem(
+        item.value,
+        this.room.settings.mathDifficulty,
+        this.room.lastMathOp,
+        turn - 1
+      );
+      display = problem.expression;
+      answer = String(problem.answer);
+      op = problem.op;
+      this.room.lastMathOp = problem.op;
+    }
+
+    const entry = {
+      turn,
+      id: item.id,
+      display,
+      answer,
+      hint: item.hint || '',
+      op,
+      drawnByName,
+      drawnAt: Date.now(),
+    };
+
+    this.room.history.push(entry);
+    this.room.turnState = 'revealing';
+    this.room.turnDeadlineAt = null;
+    this.room.pendingAlarmAction = 'select_next_roller';
+    this.saveRoom();
+
+    this.broadcastRoomState({
+      type: 'item_drawn',
+      entry: this.serializeHistoryEntry(entry),
+    });
+
+    await this.ctx.storage.setAlarm(Date.now() + 2500);
+  }
+
+  handleUpdateMarks(player, markedIndices) {
+    if (this.room.phase !== 'playing' || !Array.isArray(markedIndices)) return;
+    const clean = [...new Set(markedIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < 25))];
+    if (this.room.settings.freeCenter && !clean.includes(12)) clean.push(12);
+    player.markedIndices = clean;
+    this.saveRoom();
+  }
+
+  async handleClaimBingo(ws, player, markedIndices) {
+    if (this.room.phase !== 'playing') throw new Error('เกมยังไม่ได้เริ่มหรือมีผู้ชนะแล้ว');
+    if (Array.isArray(markedIndices)) this.handleUpdateMarks(player, markedIndices);
+
+    const markedSet = new Set(player.markedIndices);
+    if (this.room.settings.freeCenter) markedSet.add(12);
+    const drawnSet = new Set(this.room.drawnIds);
+
+    let winningLine = null;
+    let hasMarkedUnverifiedLine = false;
+
+    for (const line of WIN_LINES) {
+      if (!line.every((idx) => markedSet.has(idx))) continue;
+      const allVerified = line.every((idx) => {
+        if (this.room.settings.freeCenter && idx === 12) return true;
+        return drawnSet.has(player.board[idx]);
+      });
+      if (allVerified) {
+        winningLine = line;
+        break;
+      }
+      hasMarkedUnverifiedLine = true;
+    }
+
+    if (!winningLine) {
+      const reason = hasMarkedUnverifiedLine
+        ? this.room.settings.mode === 'math'
+          ? 'ยังไม่บิงโกนะ! มีบางช่องที่ตัวเลขยังไม่ออกหรืออาจคิดเลขคลาดเคลื่อน ลองตรวจดูอีกครั้ง'
+          : 'ยังไม่บิงโกนะ! มีบางช่องที่คำ/ตัวเลขยังไม่ถูกสุ่มออก ลองตรวจกระดานอีกครั้ง'
+        : 'ยังไม่ครบ 1 แถว (แนวนอน แนวตั้ง หรือแนวทแยงครบ 5 ช่อง) ลองเช็กดูอีกทีนะ!';
+      ws.send(JSON.stringify({ type: 'bingo_rejected', message: reason }));
+      return;
+    }
+
+    await this.ctx.storage.deleteAlarm();
+    const poolMap = this.getPoolMap();
+    this.room.phase = 'finished';
+    this.room.turnState = 'idle';
+    this.room.turnDeadlineAt = null;
+    this.room.pendingAlarmAction = null;
+    this.room.winner = {
+      playerId: player.id,
+      name: player.name,
+      avatar: player.avatar,
+      winningLine,
+      board: player.board.map((id) => (id === 'FREE' ? 'FREE' : poolMap.get(id)?.label ?? id)),
+      markedIndices: [...markedSet],
+      turnsPlayed: this.room.history.length,
+    };
+    this.saveRoom();
+
+    this.broadcastRoomState({ type: 'bingo_won', winner: this.room.winner });
+  }
+
+  async handleNewRound(player) {
+    if (this.room.hostId !== player.id) throw new Error('เฉพาะหัวหน้าห้องเท่านั้นที่เริ่มรอบใหม่ได้');
+
+    await this.ctx.storage.deleteAlarm();
+    this.room.pool = await this.buildPool(this.room.settings.mode, this.room.settings.customSheetId);
+    this.room.phase = 'setup';
+    this.room.drawDeck = [];
+    this.room.drawnIds = [];
+    this.room.history = [];
+    this.room.lastMathOp = null;
+    this.room.turnBag = [];
+    this.room.turnState = 'idle';
+    this.room.currentRollerId = null;
+    this.room.turnDeadlineAt = null;
+    this.room.pendingAlarmAction = null;
+    this.room.winner = null;
+    this.room.roundNumber += 1;
+
+    for (const p of Object.values(this.room.players)) {
+      p.board = createEmptyBoard(this.room.settings.freeCenter);
+      p.markedIndices = this.room.settings.freeCenter ? [12] : [];
+      p.ready = false;
+    }
+    this.saveRoom();
+
+    this.broadcastRoomState({
+      type: 'toast',
+      level: 'success',
+      message: `เริ่มรอบที่ ${this.room.roundNumber} แล้ว! สุ่มชุด 75 ตัวใหม่เรียบร้อย`,
+    });
+  }
+
+  async handleDisconnect(playerId) {
+    if (!this.room || !this.room.players[playerId]) return;
+    // Only mark disconnected if player has no other open sockets
+    const otherSockets = this.ctx.getWebSockets().filter((s) => {
+      const att = s.deserializeAttachment() || {};
+      return att.playerId === playerId && s.readyState === 1;
+    });
+    if (otherSockets.length > 0) return;
+
+    const player = this.room.players[playerId];
+    player.connected = false;
+    const connected = this.getConnectedPlayers();
+
+    if (connected.length === 0) {
+      await this.ctx.storage.deleteAlarm();
+      this.saveRoom();
+      return;
+    }
+
+    if (this.room.hostId === playerId) {
+      this.room.hostId = connected[0].id;
+    }
+
+    if (
+      this.room.phase === 'playing' &&
+      this.room.currentRollerId === playerId &&
+      this.room.turnState === 'waiting_roll'
+    ) {
+      this.room.pendingAlarmAction = 'select_next_roller';
+      await this.ctx.storage.setAlarm(Date.now() + 800);
+    }
+
+    this.saveRoom();
+    this.broadcastRoomState({
+      type: 'toast',
+      level: 'info',
+      message: `${player.name} ออกจากห้องแล้ว`,
+    });
+  }
+
+  serializeHistoryEntry(entry) {
+    const exposeAnswer =
+      this.room.settings.mode !== 'math' ||
+      this.room.settings.mathShowAnswerInHistory ||
+      this.room.phase === 'finished';
+
+    return {
+      turn: entry.turn,
+      display: entry.display,
+      answer: exposeAnswer ? entry.answer : null,
+      hint: this.room.settings.showEnglishHints ? entry.hint : '',
+      op: entry.op,
+      drawnByName: entry.drawnByName,
+      drawnAt: entry.drawnAt,
+    };
+  }
+
+  serializeRoom(forPlayerId) {
+    const me = this.room.players[forPlayerId];
+    return {
+      code: this.room.code,
+      hostId: this.room.hostId,
+      phase: this.room.phase,
+      roundNumber: this.room.roundNumber,
+      settings: this.room.settings,
+      pool: this.room.pool,
+      remainingCount: this.room.drawDeck.length,
+      drawnCount: this.room.history.length,
+      history: this.room.history.map((e) => this.serializeHistoryEntry(e)),
+      turnState: this.room.turnState,
+      currentRollerId: this.room.currentRollerId,
+      turnDeadlineAt: this.room.turnDeadlineAt,
+      winner: this.room.winner,
+      players: this.getConnectedPlayers().map((p) => ({
+        id: p.id,
+        name: p.name,
+        avatar: p.avatar,
+        ready: p.ready,
+        isHost: p.id === this.room.hostId,
+        filledCount: p.board.filter((c) => c && c !== 'FREE').length,
+      })),
+      me: me
+        ? {
+            id: me.id,
+            name: me.name,
+            avatar: me.avatar,
+            ready: me.ready,
+            board: me.board,
+            markedIndices: me.markedIndices,
+          }
+        : null,
+    };
+  }
+
+  broadcastRaw(payload) {
+    const raw = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(raw);
+      } catch {
+        // Ignore closed socket
+      }
+    }
+  }
+
+  broadcastRoomState(extraEvent = null) {
+    const extraRaw = extraEvent ? JSON.stringify(extraEvent) : null;
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() || {};
+      if (!att.playerId) continue;
+      try {
+        ws.send(JSON.stringify({ type: 'room_state', room: this.serializeRoom(att.playerId) }));
+        if (extraRaw) ws.send(extraRaw);
+      } catch {
+        // Ignore closed socket
+      }
+    }
+  }
+}
