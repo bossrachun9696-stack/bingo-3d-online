@@ -51,6 +51,13 @@
     rouletteInterval: null,
     lastTickSecond: null,
     lastDrawnTurnSeen: 0,
+    dismissedRollTurnKey: null,
+
+    // Web Vocabulary Manager state
+    vocabTab: 'ภาษาไทย',
+    vocabItems: [],
+    vocabSearch: '',
+    editingWord: null,
   };
 
   // =========================================================================
@@ -83,6 +90,7 @@
     panelJoinBox: $('panel-join-box'),
     inputRoomCode: $('input-room-code'),
     btnJoinRoom: $('btn-join-room'),
+    btnOpenVocab: $('btn-open-vocab'),
     btnRefreshSheets: $('btn-refresh-sheets'),
     modeGrid: $('mode-grid'),
     settingFreeCenter: $('setting-free-center'),
@@ -144,14 +152,37 @@
     inputCustomSheet: $('input-custom-sheet'),
     btnApplySheet: $('btn-apply-sheet'),
 
+    modalMyTurn: $('modal-my-turn'),
+    myTurnTimerWrap: $('my-turn-timer-wrap'),
+    myTurnCountdown: $('my-turn-countdown'),
+    myTurnTimerFill: $('my-turn-timer-fill'),
+    btnModalRollNow: $('btn-modal-roll-now'),
+    btnModalRollMinimize: $('btn-modal-roll-minimize'),
+
     modalWinner: $('modal-winner'),
+    winnerTrophy: $('winner-trophy'),
     winnerTitle: $('winner-title'),
     winnerSubtitle: $('winner-subtitle'),
     winnerStats: $('winner-stats'),
+    winnerLineChips: $('winner-line-chips'),
     winnerMiniBoard: $('winner-mini-board'),
     btnNewRound: $('btn-new-round'),
     winnerWaitHost: $('winner-wait-host'),
     btnWinnerClose: $('btn-winner-close'),
+
+    modalVocab: $('modal-vocab'),
+    btnCloseVocab: $('btn-close-vocab'),
+    vtabThai: $('vtab-thai'),
+    vtabEnglish: $('vtab-english'),
+    vtabThaiCount: $('vtab-thai-count'),
+    vtabEngCount: $('vtab-eng-count'),
+    formAddVocab: $('form-add-vocab'),
+    inputNewWord: $('input-new-word'),
+    inputNewHint: $('input-new-hint'),
+    btnAddVocab: $('btn-add-vocab'),
+    inputVocabSearch: $('input-vocab-search'),
+    vocabTotalPill: $('vocab-total-pill'),
+    vocabList: $('vocab-list'),
 
     toastContainer: $('toast-container'),
   };
@@ -352,7 +383,9 @@
       state.categories = data;
       dom.sheetOpenLink.href = data.sheetUrl;
       const sourceLabel =
-        data.source === 'gsheets-cli'
+        data.source === 'web-vocab'
+          ? 'คลังคำศัพท์พร้อมแก้ไขได้จากหน้าเว็บ'
+          : data.source === 'gsheets-cli'
           ? 'เชื่อมต่อ Google Sheets สดแล้ว'
           : data.source === 'google-public'
           ? 'โหลดจาก Google Sheets แล้ว'
@@ -483,10 +516,12 @@
 
       case 'item_drawn':
         stopRouletteAnimation();
+        dom.modalMyTurn.classList.add('hidden');
         window.BingoSound.playDrawReveal();
         dom.stageCage.classList.remove('is-spinning');
         renderPlayHistory(true);
         renderPlayStage(true);
+        renderPlayBoard();
         break;
 
       case 'bingo_rejected':
@@ -494,7 +529,13 @@
         showToast(msg.message, 'warning', 4500);
         break;
 
+      case 'bingo_check_failed':
+        window.BingoSound.playError();
+        showBingoCheckFailedModal(msg.attempt);
+        break;
+
       case 'bingo_won':
+        dom.modalMyTurn.classList.add('hidden');
         window.BingoSound.playBingoFanfare();
         launchConfetti();
         showWinnerModal(msg.winner);
@@ -893,8 +934,10 @@
       dom.drawnHintLine.classList.add('hidden');
     }
 
-    // Turn status & action button
+    // Turn status & action button + Center-Screen Roll Popup for the chosen roller!
+    const turnKey = `${room.roundNumber}_${room.history.length}_${room.currentRollerId || ''}`;
     if (room.phase === 'finished') {
+      dom.modalMyTurn.classList.add('hidden');
       dom.turnStatusPill.textContent = '🏆 จบเกมแล้ว!';
       dom.btnRollNow.classList.add('hidden');
       dom.btnHostSkip.classList.add('hidden');
@@ -912,7 +955,11 @@
         dom.btnRollNow.classList.remove('hidden');
         dom.waitingRollerBanner.classList.add('hidden');
         dom.btnHostSkip.classList.add('hidden');
+        if (state.dismissedRollTurnKey !== turnKey) {
+          dom.modalMyTurn.classList.remove('hidden');
+        }
       } else {
+        dom.modalMyTurn.classList.add('hidden');
         dom.turnStatusPill.textContent = `🎯 ตานี้ ${roller.avatar} ${roller.name} กดสุ่ม`;
         dom.btnRollNow.classList.add('hidden');
         dom.waitingRollerBanner.classList.remove('hidden');
@@ -921,6 +968,7 @@
       }
       startCountdownLoop(room.turnDeadlineAt, room.settings.turnSeconds);
     } else if (room.turnState === 'revealing') {
+      dom.modalMyTurn.classList.add('hidden');
       dom.turnStatusPill.textContent = '✨ เช็กกระดานของตัวเองเลย!';
       dom.btnRollNow.classList.add('hidden');
       dom.btnHostSkip.classList.add('hidden');
@@ -928,6 +976,7 @@
       dom.waitingRollerBanner.textContent = 'กำลังเตรียมสุ่มคนกดตาถัดไป...';
       stopCountdownLoop();
     } else {
+      dom.modalMyTurn.classList.add('hidden');
       dom.btnRollNow.classList.add('hidden');
       dom.btnHostSkip.classList.add('hidden');
       dom.waitingRollerBanner.classList.remove('hidden');
@@ -942,9 +991,11 @@
     if (!deadlineAt || !totalSeconds) {
       dom.turnCountdownText.classList.add('hidden');
       dom.timerBarFill.style.width = '100%';
+      dom.myTurnTimerWrap.classList.add('hidden');
       return;
     }
     dom.turnCountdownText.classList.remove('hidden');
+    dom.myTurnTimerWrap.classList.remove('hidden');
     state.lastTickSecond = null;
 
     function tick() {
@@ -953,6 +1004,8 @@
       const pct = Math.max(0, Math.min(100, (remainingMs / (totalSeconds * 1000)) * 100));
       dom.turnCountdownText.textContent = `${remainingSec} วิ`;
       dom.timerBarFill.style.width = `${pct}%`;
+      dom.myTurnCountdown.textContent = `${remainingSec} วิ`;
+      dom.myTurnTimerFill.style.width = `${pct}%`;
 
       if (remainingSec <= 5 && remainingSec > 0 && remainingSec !== state.lastTickSecond) {
         state.lastTickSecond = remainingSec;
@@ -976,6 +1029,7 @@
     }
     dom.turnCountdownText.classList.add('hidden');
     dom.timerBarFill.style.width = '100%';
+    dom.myTurnTimerFill.style.width = '100%';
   }
 
   function computeAlmostBingoCells() {
@@ -994,6 +1048,15 @@
     if (!room) return;
     if (room.settings.freeCenter) state.localMarked.add(12);
 
+    const drawnIdSet = new Set(room.drawnIds || []);
+    // Prune any local mark that wasn't actually drawn (safety sync)
+    for (const idx of [...state.localMarked]) {
+      if (room.settings.freeCenter && idx === 12) continue;
+      if (!drawnIdSet.has(state.localBoard[idx])) {
+        state.localMarked.delete(idx);
+      }
+    }
+
     const almostSet = computeAlmostBingoCells();
     const winLineSet = new Set(
       room.phase === 'finished' && room.winner?.playerId === state.playerId
@@ -1006,6 +1069,7 @@
       const cellId = state.localBoard[i];
       const isFree = room.settings.freeCenter && i === 12;
       const isMarked = state.localMarked.has(i) || isFree;
+      const isDrawn = isFree || drawnIdSet.has(cellId);
       const col = i % 5;
       const item = getPoolItemById(cellId);
       const label = isFree ? 'FREE' : item ? item.label : cellId || '';
@@ -1034,10 +1098,27 @@
           if (state.localMarked.has(i)) {
             state.localMarked.delete(i);
             window.BingoSound.playUnstamp();
-          } else {
-            state.localMarked.add(i);
-            window.BingoSound.playStamp();
+            sendWS({ type: 'update_marks', markedIndices: [...state.localMarked] });
+            renderPlayBoard();
+            return;
           }
+
+          // Strictly block stamping tiles whose number/word has NOT been drawn yet!
+          if (!isDrawn) {
+            window.BingoSound.playError();
+            tile.classList.remove('is-shake');
+            void tile.offsetWidth;
+            tile.classList.add('is-shake');
+            const warnMsg =
+              room.settings.mode === 'math'
+                ? 'เลขนี้ยังไม่ออกนะ! ลองคิดโจทย์ที่สุ่มออกไปแล้วดูอีกครั้ง'
+                : `"${label}" ยังไม่ได้ถูกสุ่มออกนะ!`;
+            showToast(warnMsg, 'warning', 2200);
+            return;
+          }
+
+          state.localMarked.add(i);
+          window.BingoSound.playStamp();
           sendWS({ type: 'update_marks', markedIndices: [...state.localMarked] });
           renderPlayBoard();
         });
@@ -1068,21 +1149,250 @@
   function showWinnerModal(winner) {
     if (!winner) return;
     const isHost = state.room?.hostId === state.playerId;
+    const card = dom.modalWinner.querySelector('.winner-card');
+    card.classList.remove('is-check-failed');
+    dom.winnerTrophy.textContent = '🏆';
+    dom.winnerTitle.textContent = 'BINGO!!';
     dom.winnerSubtitle.textContent = `${winner.avatar} ${winner.name} บิงโกแล้ว!`;
-    dom.winnerStats.textContent = `ชนะในตาที่ ${winner.turnsPlayed} • เงื่อนไข 1 แถวมาตรฐาน`;
+    dom.winnerStats.classList.remove('is-failed-badge');
+    dom.winnerStats.textContent = `✅ ตรวจแล้วออกครบทุกตัว • ชนะในตาที่ ${winner.turnsPlayed}`;
+
+    if (Array.isArray(winner.winningLabels) && winner.winningLabels.length > 0) {
+      dom.winnerLineChips.innerHTML = winner.winningLabels
+        .map((lbl) => `<span class="win-chip">${lbl === 'FREE' ? '★ FREE' : escapeHtml(lbl)}</span>`)
+        .join('');
+      dom.winnerLineChips.classList.remove('hidden');
+    } else {
+      dom.winnerLineChips.classList.add('hidden');
+    }
 
     const winSet = new Set(winner.winningLine || []);
+    const markedSet = new Set(winner.markedIndices || []);
     dom.winnerMiniBoard.innerHTML = '';
     (winner.board || []).forEach((label, idx) => {
       const cell = document.createElement('div');
-      cell.className = `wmb-cell${winSet.has(idx) ? ' is-win' : ''}`;
+      const cls = winSet.has(idx) ? ' is-win' : markedSet.has(idx) ? ' is-marked' : '';
+      cell.className = `wmb-cell${cls}`;
       cell.textContent = label === 'FREE' ? '★' : label;
       dom.winnerMiniBoard.appendChild(cell);
     });
 
     dom.btnNewRound.classList.toggle('hidden', !isHost);
     dom.winnerWaitHost.classList.toggle('hidden', isHost);
+    dom.btnWinnerClose.textContent = 'ดูหน้ากระดาน';
     dom.modalWinner.classList.remove('hidden');
+  }
+
+  function showBingoCheckFailedModal(attempt) {
+    if (!attempt) return;
+    const card = dom.modalWinner.querySelector('.winner-card');
+    card.classList.add('is-check-failed');
+    dom.winnerTrophy.textContent = '🔍';
+    dom.winnerTitle.textContent = 'ตรวจกระดาน BINGO!';
+    dom.winnerSubtitle.textContent = `${attempt.avatar} ${attempt.name} กด BINGO!`;
+    dom.winnerStats.classList.add('is-failed-badge');
+    dom.winnerStats.textContent = `❌ ${attempt.message}`;
+    dom.winnerLineChips.classList.add('hidden');
+
+    const markedSet = new Set(attempt.markedIndices || []);
+    dom.winnerMiniBoard.innerHTML = '';
+    (attempt.board || []).forEach((label, idx) => {
+      const cell = document.createElement('div');
+      cell.className = `wmb-cell${markedSet.has(idx) ? ' is-marked' : ''}`;
+      cell.textContent = label === 'FREE' ? '★' : label;
+      dom.winnerMiniBoard.appendChild(cell);
+    });
+
+    dom.btnNewRound.classList.add('hidden');
+    dom.winnerWaitHost.classList.add('hidden');
+    dom.btnWinnerClose.textContent = 'ปิดหน้าต่าง (เล่นต่อ)';
+    dom.modalWinner.classList.remove('hidden');
+  }
+
+  // =========================================================================
+  // WEB VOCABULARY MANAGER (VIEW / ADD / EDIT / DELETE THAI & ENGLISH)
+  // =========================================================================
+  async function openVocabModal(defaultTab = 'ภาษาไทย') {
+    state.vocabTab = defaultTab;
+    state.vocabSearch = '';
+    state.editingWord = null;
+    dom.inputVocabSearch.value = '';
+    dom.inputNewWord.value = '';
+    dom.inputNewHint.value = '';
+    dom.modalVocab.classList.remove('hidden');
+    await loadVocabTab(defaultTab);
+  }
+
+  async function loadVocabTab(tabName) {
+    state.vocabTab = tabName;
+    state.editingWord = null;
+    dom.vtabThai.classList.toggle('active', tabName === 'ภาษาไทย');
+    dom.vtabEnglish.classList.toggle('active', tabName === 'English');
+    dom.inputNewWord.placeholder =
+      tabName === 'English' ? 'พิมพ์คำศัพท์อังกฤษ เช่น Butterfly' : 'พิมพ์คำศัพท์ไทย เช่น แพนด้า';
+    dom.inputNewHint.placeholder =
+      tabName === 'English' ? 'คำแปลไทย (ไม่บังคับ) เช่น ผีเสื้อ' : 'หมวดย่อย (ไม่บังคับ) เช่น สัตว์';
+    dom.vocabList.innerHTML = '<div class="history-empty">กำลังโหลดคลังคำศัพท์...</div>';
+
+    try {
+      const res = await fetch(`/api/vocab?tab=${encodeURIComponent(tabName)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'โหลดคำศัพท์ไม่สำเร็จ');
+      applyVocabPayload(data);
+    } catch (err) {
+      showToast(err.message, 'error');
+      dom.vocabList.innerHTML = `<div class="history-empty">⚠️ ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function applyVocabPayload(data) {
+    state.vocabItems = data.items || [];
+    if (Array.isArray(data.tabs)) {
+      const th = data.tabs.find((t) => t.tabName === 'ภาษาไทย');
+      const en = data.tabs.find((t) => t.tabName === 'English');
+      if (th) dom.vtabThaiCount.textContent = String(th.count);
+      if (en) dom.vtabEngCount.textContent = String(en.count);
+      if (state.categories) {
+        state.categories.sheetTabs = data.tabs;
+        renderModeGrid();
+      }
+    }
+    dom.vocabTotalPill.textContent = `${state.vocabItems.length} คำ`;
+    renderVocabList();
+  }
+
+  function renderVocabList() {
+    const q = state.vocabSearch.trim().toLowerCase();
+    const filtered = state.vocabItems.filter(
+      (item) =>
+        !q ||
+        item.word.toLowerCase().includes(q) ||
+        (item.hint || '').toLowerCase().includes(q)
+    );
+
+    if (filtered.length === 0) {
+      dom.vocabList.innerHTML = '<div class="history-empty">ไม่พบคำศัพท์ที่ค้นหา</div>';
+      return;
+    }
+
+    dom.vocabList.innerHTML = '';
+    filtered.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'vocab-row';
+
+      if (state.editingWord === item.word) {
+        row.innerHTML = `
+          <div class="vocab-edit-inputs">
+            <input type="text" class="ve-word" maxlength="40" value="${escapeHtml(item.word)}" />
+            <input type="text" class="ve-hint" maxlength="40" value="${escapeHtml(item.hint || '')}" placeholder="คำแปล/หมวด" />
+          </div>
+          <div class="vocab-row-actions">
+            <button type="button" class="vocab-act-btn save">✓</button>
+            <button type="button" class="vocab-act-btn cancel">✕</button>
+          </div>
+        `;
+        const wordInput = row.querySelector('.ve-word');
+        const hintInput = row.querySelector('.ve-hint');
+        row.querySelector('.save').addEventListener('click', () =>
+          saveEditedVocabWord(item.word, wordInput.value, hintInput.value)
+        );
+        row.querySelector('.cancel').addEventListener('click', () => {
+          state.editingWord = null;
+          renderVocabList();
+        });
+      } else {
+        row.innerHTML = `
+          <div class="vocab-row-main">
+            <span class="vocab-idx">#${idx + 1}</span>
+            <span class="vocab-word">${escapeHtml(item.word)}</span>
+            ${item.hint ? `<span class="vocab-hint">(${escapeHtml(item.hint)})</span>` : ''}
+          </div>
+          <div class="vocab-row-actions">
+            <button type="button" class="vocab-act-btn edit" title="แก้ไข">✏️</button>
+            <button type="button" class="vocab-act-btn del" title="ลบ">🗑️</button>
+          </div>
+        `;
+        row.querySelector('.edit').addEventListener('click', () => {
+          window.BingoSound.playPop();
+          state.editingWord = item.word;
+          renderVocabList();
+        });
+        row.querySelector('.del').addEventListener('click', () => deleteVocabItem(item.word));
+      }
+
+      dom.vocabList.appendChild(row);
+    });
+  }
+
+  async function addVocabItem(e) {
+    e.preventDefault();
+    const word = dom.inputNewWord.value.trim();
+    const hint = dom.inputNewHint.value.trim();
+    if (!word) return;
+
+    dom.btnAddVocab.disabled = true;
+    try {
+      const res = await fetch('/api/vocab', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tabName: state.vocabTab, word, hint }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'เพิ่มคำศัพท์ไม่สำเร็จ');
+      window.BingoSound.playStamp();
+      dom.inputNewWord.value = '';
+      dom.inputNewHint.value = '';
+      applyVocabPayload(data);
+      showToast(`เพิ่มคำศัพท์ "${word}" เรียบร้อย!`, 'success', 2200);
+    } catch (err) {
+      window.BingoSound.playError();
+      showToast(err.message, 'error');
+    } finally {
+      dom.btnAddVocab.disabled = false;
+    }
+  }
+
+  async function saveEditedVocabWord(oldWord, newWord, newHint) {
+    try {
+      const res = await fetch('/api/vocab', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tabName: state.vocabTab,
+          oldWord,
+          word: newWord.trim(),
+          hint: newHint.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'แก้ไขคำศัพท์ไม่สำเร็จ');
+      window.BingoSound.playPop();
+      state.editingWord = null;
+      applyVocabPayload(data);
+      showToast(`บันทึกการแก้ไข "${newWord.trim()}" แล้ว!`, 'success', 2000);
+    } catch (err) {
+      window.BingoSound.playError();
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function deleteVocabItem(word) {
+    if (!confirm(`ต้องการลบคำศัพท์ "${word}" ออกจากหมวด ${state.vocabTab} ไหม?`)) return;
+    try {
+      const res = await fetch('/api/vocab', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tabName: state.vocabTab, word }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'ลบคำศัพท์ไม่สำเร็จ');
+      window.BingoSound.playUnstamp();
+      applyVocabPayload(data);
+      showToast(`ลบ "${word}" เรียบร้อย`, 'info', 2000);
+    } catch (err) {
+      window.BingoSound.playError();
+      showToast(err.message, 'error');
+    }
   }
 
   function escapeHtml(str) {
@@ -1310,10 +1620,27 @@
     });
 
     dom.btnRollNow.addEventListener('click', () => {
+      dom.modalMyTurn.classList.add('hidden');
       dom.stageCage.classList.add('is-spinning');
       dom.btnRollNow.classList.add('hidden');
       window.BingoSound.playPop();
       sendWS({ type: 'roll_item', hostOverride: false });
+    });
+
+    dom.btnModalRollNow.addEventListener('click', () => {
+      dom.modalMyTurn.classList.add('hidden');
+      dom.stageCage.classList.add('is-spinning');
+      dom.btnRollNow.classList.add('hidden');
+      window.BingoSound.playPop();
+      sendWS({ type: 'roll_item', hostOverride: false });
+    });
+
+    dom.btnModalRollMinimize.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      if (state.room) {
+        state.dismissedRollTurnKey = `${state.room.roundNumber}_${state.room.history.length}_${state.room.currentRollerId || ''}`;
+      }
+      dom.modalMyTurn.classList.add('hidden');
     });
 
     dom.btnHostSkip.addEventListener('click', () => {
@@ -1333,6 +1660,30 @@
     });
     dom.btnWinnerClose.addEventListener('click', () => {
       dom.modalWinner.classList.add('hidden');
+    });
+
+    // Web Vocabulary Manager Modal
+    dom.btnOpenVocab.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      const preferred = state.selectedMode === 'sheet:English' ? 'English' : 'ภาษาไทย';
+      openVocabModal(preferred);
+    });
+    dom.btnCloseVocab.addEventListener('click', () => dom.modalVocab.classList.add('hidden'));
+    dom.modalVocab.addEventListener('click', (e) => {
+      if (e.target === dom.modalVocab) dom.modalVocab.classList.add('hidden');
+    });
+    dom.vtabThai.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      loadVocabTab('ภาษาไทย');
+    });
+    dom.vtabEnglish.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      loadVocabTab('English');
+    });
+    dom.formAddVocab.addEventListener('submit', addVocabItem);
+    dom.inputVocabSearch.addEventListener('input', () => {
+      state.vocabSearch = dom.inputVocabSearch.value;
+      renderVocabList();
     });
   }
 

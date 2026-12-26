@@ -596,7 +596,16 @@ class BingoGameManager {
     if (room.phase !== 'playing') return;
     if (!Array.isArray(markedIndices)) return;
 
-    const clean = [...new Set(markedIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < 25))];
+    const clean = [
+      ...new Set(
+        markedIndices.filter((i) => {
+          if (!Number.isInteger(i) || i < 0 || i >= 25) return false;
+          if (room.settings.freeCenter && i === 12) return true;
+          const cellId = player.board[i];
+          return Boolean(cellId && room.drawnIds.has(cellId));
+        })
+      ),
+    ];
     if (room.settings.freeCenter && !clean.includes(12)) {
       clean.push(12);
     }
@@ -637,16 +646,28 @@ class BingoGameManager {
       }
     }
 
+    const boardLabels = player.board.map((id) =>
+      id === 'FREE' ? 'FREE' : (room.poolMap.get(id)?.label ?? id)
+    );
+
     if (!winningLine) {
       const reason = hasMarkedUnverifiedLine
         ? room.settings.mode === 'math'
-          ? 'ยังไม่บิงโกนะ! มีบางช่องที่ตัวเลขยังไม่ออกหรืออาจคิดเลขคลาดเคลื่อน ลองตรวจดูอีกครั้ง'
-          : 'ยังไม่บิงโกนะ! มีบางช่องที่คำ/ตัวเลขยังไม่ถูกสุ่มออก ลองตรวจกระดานอีกครั้ง'
-        : 'ยังไม่ครบ 1 แถว (แนวนอน แนวตั้ง หรือแนวทแยงครบ 5 ช่อง) ลองเช็กดูอีกทีนะ!';
+          ? 'ยังไม่บิงโก! มีบางช่องที่ตัวเลขยังไม่ออกหรือคิดเลขคลาดเคลื่อน'
+          : 'ยังไม่บิงโก! มีบางช่องที่คำ/ตัวเลขยังไม่ถูกสุ่มออก'
+        : 'ยังไม่ครบ 1 แถว (ต้องเรียงครบ 5 ช่อง แนวนอน แนวตั้ง หรือแนวทแยง)';
 
-      this.sendToPlayer(player, {
-        type: 'bingo_rejected',
-        message: reason,
+      this.broadcastToRoom(room, {
+        type: 'bingo_check_failed',
+        attempt: {
+          playerId: player.id,
+          name: player.name,
+          avatar: player.avatar,
+          message: reason,
+          board: boardLabels,
+          markedIndices: [...markedSet],
+          turnsPlayed: room.history.length,
+        },
       });
       return;
     }
@@ -661,9 +682,8 @@ class BingoGameManager {
       name: player.name,
       avatar: player.avatar,
       winningLine,
-      board: player.board.map((id) =>
-        id === 'FREE' ? 'FREE' : (room.poolMap.get(id)?.label ?? id)
-      ),
+      winningLabels: winningLine.map((idx) => boardLabels[idx]),
+      board: boardLabels,
       markedIndices: [...markedSet],
       turnsPlayed: room.history.length,
     };
@@ -786,6 +806,7 @@ class BingoGameManager {
       pool: room.pool,
       remainingCount: room.drawDeck.length,
       drawnCount: room.history.length,
+      drawnIds: [...room.drawnIds],
       history: room.history.map((e) => this.serializeHistoryEntry(room, e)),
       turnState: room.turnState,
       currentRollerId: room.currentRollerId,

@@ -7,7 +7,13 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
-const { getCategories } = require('./sheets');
+const {
+  getCategories,
+  getVocabTab,
+  addVocabWord,
+  updateVocabWord,
+  deleteVocabWord,
+} = require('./sheets');
 const { BingoGameManager, AVATARS } = require('./gameEngine');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -105,6 +111,21 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ...categories, avatars: AVATARS });
     } catch (err) {
       return sendJson(res, 500, { error: err.message });
+    }
+  }
+
+  if (pathname === '/api/vocab') {
+    try {
+      if (req.method === 'GET') {
+        const tab = urlObj.searchParams.get('tab') || 'ภาษาไทย';
+        return sendJson(res, 200, await getVocabTab(tab));
+      }
+      const body = await readJsonBody(req);
+      if (req.method === 'POST') return sendJson(res, 201, await addVocabWord(body));
+      if (req.method === 'PUT') return sendJson(res, 200, await updateVocabWord(body));
+      if (req.method === 'DELETE') return sendJson(res, 200, await deleteVocabWord(body));
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
     }
   }
 

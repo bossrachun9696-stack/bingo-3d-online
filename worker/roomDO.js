@@ -6,7 +6,7 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { generateMathProblem } from './mathGen.js';
-import { sample75WordsFromTab } from './sheets.js';
+import { sample75WordsFromTab, buildFallbackTabs } from './sheets.js';
 
 export const AVATARS = ['👦', '👧', '🦊', '🐱', '🐶', '🐼', '🐰', '🦁', '🐸', '🤖', '🦄', '🐨'];
 
@@ -101,8 +101,152 @@ export class BingoRoomDO extends DurableObject {
           data TEXT NOT NULL
         )
       `);
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS vocab_tabs (
+          tab_name TEXT PRIMARY KEY,
+          items_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      `);
       this.loadRoom();
     });
+  }
+
+  // =========================================================================
+  // PERSISTENT VOCABULARY BANK RPC METHODS (used on '__VOCAB_STORE__' DO)
+  // =========================================================================
+  ensureVocabSeeded() {
+    const existing = this.ctx.storage.sql.exec('SELECT tab_name FROM vocab_tabs').toArray();
+    if (existing.length > 0) return;
+    const defaults = buildFallbackTabs();
+    const now = Date.now();
+    for (const [tabName, items] of Object.entries(defaults)) {
+      this.ctx.storage.sql.exec(
+        'INSERT OR IGNORE INTO vocab_tabs (tab_name, items_json, updated_at) VALUES (?, ?, ?)',
+        tabName,
+        JSON.stringify(items),
+        now
+      );
+    }
+  }
+
+  getVocabTabsMeta() {
+    this.ensureVocabSeeded();
+    const rows = this.ctx.storage.sql
+      .exec('SELECT tab_name, items_json, updated_at FROM vocab_tabs ORDER BY rowid ASC')
+      .toArray();
+    return rows.map((r) => {
+      const items = JSON.parse(r.items_json);
+      return {
+        id: `sheet:${r.tab_name}`,
+        tabName: r.tab_name,
+        label: r.tab_name,
+        count: items.length,
+        ready: items.length >= 75,
+        updatedAt: r.updated_at,
+      };
+    });
+  }
+
+  getVocabTab(tabName) {
+    this.ensureVocabSeeded();
+    const target = String(tabName || 'ภาษาไทย').trim();
+    const rows = this.ctx.storage.sql
+      .exec('SELECT tab_name, items_json, updated_at FROM vocab_tabs WHERE tab_name = ?', target)
+      .toArray();
+    if (rows.length === 0) {
+      throw new Error(`ไม่พบหมวดคำศัพท์ "${target}"`);
+    }
+    const items = JSON.parse(rows[0].items_json);
+    return {
+      tabName: rows[0].tab_name,
+      items,
+      count: items.length,
+      tabs: this.getVocabTabsMeta(),
+    };
+  }
+
+  addVocabWord({ tabName, word, hint }) {
+    this.ensureVocabSeeded();
+    const target = String(tabName || 'ภาษาไทย').trim();
+    const cleanWord = String(word || '').trim().slice(0, 40);
+    const cleanHint = String(hint || '').trim().slice(0, 40);
+    if (!cleanWord) throw new Error('กรุณากรอกคำศัพท์ก่อนกดเพิ่ม');
+
+    const data = this.getVocabTab(target);
+    const items = [...data.items];
+    if (items.some((i) => i.word.toLowerCase() === cleanWord.toLowerCase())) {
+      throw new Error(`มีคำศัพท์ "${cleanWord}" อยู่ในหมวด ${target} แล้ว`);
+    }
+
+    items.unshift({ word: cleanWord, hint: cleanHint });
+    this.ctx.storage.sql.exec(
+      'UPDATE vocab_tabs SET items_json = ?, updated_at = ? WHERE tab_name = ?',
+      JSON.stringify(items),
+      Date.now(),
+      target
+    );
+    return { tabName: target, items, count: items.length, tabs: this.getVocabTabsMeta() };
+  }
+
+  updateVocabWord({ tabName, oldWord, word, hint }) {
+    this.ensureVocabSeeded();
+    const target = String(tabName || 'ภาษาไทย').trim();
+    const prev = String(oldWord || '').trim();
+    const cleanWord = String(word || '').trim().slice(0, 40);
+    const cleanHint = String(hint || '').trim().slice(0, 40);
+    if (!cleanWord) throw new Error('คำศัพท์ห้ามเว้นว่าง');
+
+    const data = this.getVocabTab(target);
+    const items = [...data.items];
+    const idx = items.findIndex((i) => i.word === prev);
+    if (idx === -1) throw new Error(`ไม่พบคำศัพท์ "${prev}"`);
+
+    const duplicate = items.some(
+      (i, k) => k !== idx && i.word.toLowerCase() === cleanWord.toLowerCase()
+    );
+    if (duplicate) throw new Error(`มีคำศัพท์ "${cleanWord}" อยู่แล้ว ห้ามซ้ำกัน`);
+
+    items[idx] = { word: cleanWord, hint: cleanHint };
+    this.ctx.storage.sql.exec(
+      'UPDATE vocab_tabs SET items_json = ?, updated_at = ? WHERE tab_name = ?',
+      JSON.stringify(items),
+      Date.now(),
+      target
+    );
+    return { tabName: target, items, count: items.length, tabs: this.getVocabTabsMeta() };
+  }
+
+  deleteVocabWord({ tabName, word }) {
+    this.ensureVocabSeeded();
+    const target = String(tabName || 'ภาษาไทย').trim();
+    const cleanWord = String(word || '').trim();
+    const data = this.getVocabTab(target);
+    const items = data.items.filter((i) => i.word !== cleanWord);
+    if (items.length === data.items.length) throw new Error(`ไม่พบคำศัพท์ "${cleanWord}"`);
+    this.ctx.storage.sql.exec(
+      'UPDATE vocab_tabs SET items_json = ?, updated_at = ? WHERE tab_name = ?',
+      JSON.stringify(items),
+      Date.now(),
+      target
+    );
+    return { tabName: target, items, count: items.length, tabs: this.getVocabTabsMeta() };
+  }
+
+  sampleVocab75(tabName) {
+    const data = this.getVocabTab(tabName);
+    if (data.items.length < 75) {
+      throw new Error(
+        `หมวด "${tabName}" มีคำศัพท์เพียง ${data.items.length} คำ (ต้องมีอย่างน้อย 75 คำเพื่อเริ่มเล่น)`
+      );
+    }
+    const picked = shuffle(data.items).slice(0, 75);
+    return picked.map((item, idx) => ({
+      id: `w_${idx}_${item.word}`,
+      label: item.word,
+      hint: item.hint || '',
+      value: item.word,
+    }));
   }
 
   loadRoom() {
@@ -124,7 +268,16 @@ export class BingoRoomDO extends DurableObject {
   async buildPool(mode, customSheetId) {
     if (mode === 'numbers' || mode === 'math') return createNumberPool();
     if (mode.startsWith('sheet:')) {
-      return await sample75WordsFromTab(mode.slice(6), customSheetId);
+      const tabName = mode.slice(6);
+      if (!customSheetId && this.env?.BINGO_ROOM) {
+        try {
+          const vocabStub = this.env.BINGO_ROOM.getByName('__VOCAB_STORE__');
+          return await vocabStub.sampleVocab75(tabName);
+        } catch {
+          // Fall back to Google Sheets if tab isn't in built-in store
+        }
+      }
+      return await sample75WordsFromTab(tabName, customSheetId);
     }
     throw new Error('โหมดการเล่นไม่ถูกต้อง');
   }
@@ -561,7 +714,17 @@ export class BingoRoomDO extends DurableObject {
 
   handleUpdateMarks(player, markedIndices) {
     if (this.room.phase !== 'playing' || !Array.isArray(markedIndices)) return;
-    const clean = [...new Set(markedIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < 25))];
+    const drawnSet = new Set(this.room.drawnIds);
+    const clean = [
+      ...new Set(
+        markedIndices.filter((i) => {
+          if (!Number.isInteger(i) || i < 0 || i >= 25) return false;
+          if (this.room.settings.freeCenter && i === 12) return true;
+          const cellId = player.board[i];
+          return Boolean(cellId && drawnSet.has(cellId));
+        })
+      ),
+    ];
     if (this.room.settings.freeCenter && !clean.includes(12)) clean.push(12);
     player.markedIndices = clean;
     this.saveRoom();
@@ -591,18 +754,34 @@ export class BingoRoomDO extends DurableObject {
       hasMarkedUnverifiedLine = true;
     }
 
+    const poolMap = this.getPoolMap();
+    const boardLabels = player.board.map((id) =>
+      id === 'FREE' ? 'FREE' : (poolMap.get(id)?.label ?? id)
+    );
+
     if (!winningLine) {
       const reason = hasMarkedUnverifiedLine
         ? this.room.settings.mode === 'math'
-          ? 'ยังไม่บิงโกนะ! มีบางช่องที่ตัวเลขยังไม่ออกหรืออาจคิดเลขคลาดเคลื่อน ลองตรวจดูอีกครั้ง'
-          : 'ยังไม่บิงโกนะ! มีบางช่องที่คำ/ตัวเลขยังไม่ถูกสุ่มออก ลองตรวจกระดานอีกครั้ง'
-        : 'ยังไม่ครบ 1 แถว (แนวนอน แนวตั้ง หรือแนวทแยงครบ 5 ช่อง) ลองเช็กดูอีกทีนะ!';
-      ws.send(JSON.stringify({ type: 'bingo_rejected', message: reason }));
+          ? 'ยังไม่บิงโก! มีบางช่องที่ตัวเลขยังไม่ออกหรือคิดเลขคลาดเคลื่อน'
+          : 'ยังไม่บิงโก! มีบางช่องที่คำ/ตัวเลขยังไม่ถูกสุ่มออก'
+        : 'ยังไม่ครบ 1 แถว (ต้องเรียงครบ 5 ช่อง แนวนอน แนวตั้ง หรือแนวทแยง)';
+
+      this.broadcastRaw({
+        type: 'bingo_check_failed',
+        attempt: {
+          playerId: player.id,
+          name: player.name,
+          avatar: player.avatar,
+          message: reason,
+          board: boardLabels,
+          markedIndices: [...markedSet],
+          turnsPlayed: this.room.history.length,
+        },
+      });
       return;
     }
 
     await this.ctx.storage.deleteAlarm();
-    const poolMap = this.getPoolMap();
     this.room.phase = 'finished';
     this.room.turnState = 'idle';
     this.room.turnDeadlineAt = null;
@@ -612,7 +791,8 @@ export class BingoRoomDO extends DurableObject {
       name: player.name,
       avatar: player.avatar,
       winningLine,
-      board: player.board.map((id) => (id === 'FREE' ? 'FREE' : poolMap.get(id)?.label ?? id)),
+      winningLabels: winningLine.map((idx) => boardLabels[idx]),
+      board: boardLabels,
       markedIndices: [...markedSet],
       turnsPlayed: this.room.history.length,
     };
@@ -721,6 +901,7 @@ export class BingoRoomDO extends DurableObject {
       pool: this.room.pool,
       remainingCount: this.room.drawDeck.length,
       drawnCount: this.room.history.length,
+      drawnIds: [...this.room.drawnIds],
       history: this.room.history.map((e) => this.serializeHistoryEntry(e)),
       turnState: this.room.turnState,
       currentRollerId: this.room.currentRollerId,

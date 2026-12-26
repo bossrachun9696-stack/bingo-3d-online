@@ -303,9 +303,76 @@ async function sample75WordsFromTab(tabName, customSheetId = null) {
   }));
 }
 
+function getVocabTabsMetaLocal() {
+  return Object.entries(cache.tabs).map(([tabName, items]) => ({
+    id: `sheet:${tabName}`,
+    tabName,
+    label: tabName,
+    count: items.length,
+    ready: items.length >= 75,
+  }));
+}
+
+async function getVocabTab(tabName) {
+  await loadVocabularyTabs(false);
+  const target = String(tabName || 'ภาษาไทย').trim();
+  const items = cache.tabs[target];
+  if (!items) throw new Error(`ไม่พบหมวดคำศัพท์ "${target}"`);
+  return { tabName: target, items, count: items.length, tabs: getVocabTabsMetaLocal() };
+}
+
+async function addVocabWord({ tabName, word, hint }) {
+  await loadVocabularyTabs(false);
+  const target = String(tabName || 'ภาษาไทย').trim();
+  const cleanWord = String(word || '').trim().slice(0, 40);
+  const cleanHint = String(hint || '').trim().slice(0, 40);
+  if (!cleanWord) throw new Error('กรุณากรอกคำศัพท์ก่อนกดเพิ่ม');
+  const items = cache.tabs[target];
+  if (!items) throw new Error(`ไม่พบหมวดคำศัพท์ "${target}"`);
+  if (items.some((i) => i.word.toLowerCase() === cleanWord.toLowerCase())) {
+    throw new Error(`มีคำศัพท์ "${cleanWord}" อยู่ในหมวด ${target} แล้ว`);
+  }
+  items.unshift({ word: cleanWord, hint: cleanHint });
+  return { tabName: target, items, count: items.length, tabs: getVocabTabsMetaLocal() };
+}
+
+async function updateVocabWord({ tabName, oldWord, word, hint }) {
+  await loadVocabularyTabs(false);
+  const target = String(tabName || 'ภาษาไทย').trim();
+  const prev = String(oldWord || '').trim();
+  const cleanWord = String(word || '').trim().slice(0, 40);
+  const cleanHint = String(hint || '').trim().slice(0, 40);
+  if (!cleanWord) throw new Error('คำศัพท์ห้ามเว้นว่าง');
+  const items = cache.tabs[target];
+  if (!items) throw new Error(`ไม่พบหมวดคำศัพท์ "${target}"`);
+  const idx = items.findIndex((i) => i.word === prev);
+  if (idx === -1) throw new Error(`ไม่พบคำศัพท์ "${prev}"`);
+  if (items.some((i, k) => k !== idx && i.word.toLowerCase() === cleanWord.toLowerCase())) {
+    throw new Error(`มีคำศัพท์ "${cleanWord}" อยู่แล้ว ห้ามซ้ำกัน`);
+  }
+  items[idx] = { word: cleanWord, hint: cleanHint };
+  return { tabName: target, items, count: items.length, tabs: getVocabTabsMetaLocal() };
+}
+
+async function deleteVocabWord({ tabName, word }) {
+  await loadVocabularyTabs(false);
+  const target = String(tabName || 'ภาษาไทย').trim();
+  const cleanWord = String(word || '').trim();
+  const items = cache.tabs[target];
+  if (!items) throw new Error(`ไม่พบหมวดคำศัพท์ "${target}"`);
+  const next = items.filter((i) => i.word !== cleanWord);
+  if (next.length === items.length) throw new Error(`ไม่พบคำศัพท์ "${cleanWord}"`);
+  cache.tabs[target] = next;
+  return { tabName: target, items: next, count: next.length, tabs: getVocabTabsMetaLocal() };
+}
+
 module.exports = {
   DEFAULT_SPREADSHEET_ID,
   getCategories,
   sample75WordsFromTab,
   extractSpreadsheetId,
+  getVocabTab,
+  addVocabWord,
+  updateVocabWord,
+  deleteVocabWord,
 };

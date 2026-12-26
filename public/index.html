@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600;700;800;900&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=2" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
 </head>
 <body data-theme="neon">
   <!-- Decorative floating 3D bingo balls in background -->
@@ -118,9 +118,14 @@
       <div id="panel-create-box" class="create-box">
         <div class="section-heading">
           <h2>เลือกโหมดการเล่น (75 ตัวสุ่ม)</h2>
-          <button id="btn-refresh-sheets" class="ghost-mini-btn" title="โหลดคำศัพท์ล่าสุดจาก Google Sheets">
-            🔄 ซิงก์ชีต
-          </button>
+          <div class="heading-actions">
+            <button id="btn-open-vocab" class="vocab-manage-btn" title="ดู เพิ่ม หรือแก้ไขคำศัพท์ไทยและอังกฤษ">
+              📚 ดู/เพิ่มคำศัพท์
+            </button>
+            <button id="btn-refresh-sheets" class="ghost-mini-btn" title="รีเฟรชคำศัพท์">
+              🔄
+            </button>
+          </div>
         </div>
 
         <div id="mode-grid" class="mode-grid">
@@ -420,16 +425,66 @@
   </div>
 
   <!-- ===================================================== -->
-  <!-- MODAL: WINNER CELEBRATION                             -->
+  <!-- MODAL: CENTER-SCREEN YOUR TURN ROLL POPUP             -->
+  <!-- ===================================================== -->
+  <div id="modal-my-turn" class="modal-backdrop my-turn-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="my-turn-title">
+    <div class="modal-card my-turn-card panel-3d">
+      <div class="my-turn-cage-wrap">
+        <div class="stage-cage-3d is-spinning" aria-hidden="true">
+          <div class="stage-cage-sphere">
+            <span class="sc-wire w1"></span>
+            <span class="sc-wire w2"></span>
+            <span class="sc-wire w3"></span>
+            <span class="sc-ball sb1"></span>
+            <span class="sc-ball sb2"></span>
+            <span class="sc-ball sb3"></span>
+            <span class="sc-ball sb4"></span>
+          </div>
+          <div class="stage-cage-stand"></div>
+        </div>
+      </div>
+
+      <div class="my-turn-pill">🔥 ตานี้ตาคุณ!</div>
+      <h2 id="my-turn-title" class="my-turn-title">ถึงคิวคุณกดสุ่มแล้ว!</h2>
+      <p class="my-turn-desc">กดปุ่มด้านล่างเพื่อสุ่มให้เพื่อนทุกคนในห้อง</p>
+
+      <div id="my-turn-timer-wrap" class="my-turn-timer-wrap">
+        <div class="my-turn-timer-row">
+          <span>เวลาที่เหลือ</span>
+          <strong id="my-turn-countdown">20 วิ</strong>
+        </div>
+        <div class="timer-bar-track">
+          <div id="my-turn-timer-fill" class="timer-bar-fill" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <button id="btn-modal-roll-now" class="cta-btn-3d cta-coral my-turn-roll-btn">
+        <span>🎲 กดสุ่มเลย!</span>
+      </button>
+
+      <button id="btn-modal-roll-minimize" class="btn-3d btn-ghost-small">
+        ย่อลงชั่วคราว (ดูตารางก่อน)
+      </button>
+    </div>
+  </div>
+
+  <!-- ===================================================== -->
+  <!-- MODAL: BINGO VERIFICATION & WINNER CELEBRATION        -->
   <!-- ===================================================== -->
   <div id="modal-winner" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="winner-title">
     <div class="modal-card winner-card panel-3d">
-      <div class="winner-trophy">🏆</div>
+      <div id="winner-trophy" class="winner-trophy">🏆</div>
       <h2 id="winner-title" class="winner-title">BINGO!!</h2>
       <div id="winner-subtitle" class="winner-subtitle">ผู้ชนะคือ...</div>
       <div id="winner-stats" class="winner-stats"></div>
+      <div id="winner-line-chips" class="winner-line-chips hidden"></div>
 
-      <div id="winner-mini-board" class="winner-mini-board"></div>
+      <div class="winner-board-wrap">
+        <div class="winner-board-headers" aria-hidden="true">
+          <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
+        </div>
+        <div id="winner-mini-board" class="winner-mini-board"></div>
+      </div>
 
       <div class="winner-actions">
         <button id="btn-new-round" class="cta-btn-3d cta-gold hidden">🔄 เล่นรอบใหม่ (สุ่ม 75 ตัวใหม่)</button>
@@ -439,7 +494,47 @@
     </div>
   </div>
 
+  <!-- ===================================================== -->
+  <!-- MODAL: WEB VOCABULARY MANAGER (THAI & ENGLISH CRUD)   -->
+  <!-- ===================================================== -->
+  <div id="modal-vocab" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-vocab-title">
+    <div class="modal-card vocab-modal-card panel-3d">
+      <div class="modal-header">
+        <h3 id="modal-vocab-title">📚 คลังคำศัพท์ (ดู / เพิ่ม / แก้ไข)</h3>
+        <button id="btn-close-vocab" class="icon-btn-sm" aria-label="ปิด">✕</button>
+      </div>
+
+      <!-- Thai / English Category Switcher -->
+      <div class="tab-switch-3d vocab-tabs" role="tablist">
+        <button id="vtab-thai" type="button" class="tab-btn active" data-tab="ภาษาไทย">
+          📖 ภาษาไทย <span id="vtab-thai-count" class="vtab-badge">110</span>
+        </button>
+        <button id="vtab-english" type="button" class="tab-btn" data-tab="English">
+          🔤 English <span id="vtab-eng-count" class="vtab-badge">110</span>
+        </button>
+      </div>
+
+      <!-- Quick Add New Word Form -->
+      <form id="form-add-vocab" class="vocab-add-form">
+        <div class="vocab-add-inputs">
+          <input id="input-new-word" type="text" maxlength="40" placeholder="พิมพ์คำศัพท์ใหม่..." required autocomplete="off" />
+          <input id="input-new-hint" type="text" maxlength="40" placeholder="คำแปล / หมวด (ไม่บังคับ)" autocomplete="off" />
+        </div>
+        <button id="btn-add-vocab" type="submit" class="btn-3d btn-amber">➕ เพิ่มคำศัพท์</button>
+      </form>
+
+      <!-- Search + Count Bar -->
+      <div class="vocab-search-bar">
+        <input id="input-vocab-search" type="text" placeholder="🔍 ค้นหาคำศัพท์ในหมวดนี้..." autocomplete="off" />
+        <span id="vocab-total-pill" class="mini-pill">110 คำ</span>
+      </div>
+
+      <!-- Scrollable Editable Word List -->
+      <div id="vocab-list" class="vocab-list"></div>
+    </div>
+  </div>
+
   <script src="/sound.js"></script>
-  <script src="/app.js"></script>
+  <script src="/app.js?v=3"></script>
 </body>
 </html>

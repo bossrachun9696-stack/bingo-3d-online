@@ -76,7 +76,7 @@ function normalizeRows(rows) {
   return items;
 }
 
-function buildFallbackTabs() {
+export function buildFallbackTabs() {
   const result = {};
   for (const [name, rows] of Object.entries(FALLBACK_TABS)) {
     result[name] = normalizeRows(rows);

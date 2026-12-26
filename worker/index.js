@@ -75,10 +75,47 @@ export default {
     if (pathname === '/api/categories') {
       try {
         const sheetId = url.searchParams.get('sheetId') || null;
+        if (!sheetId) {
+          const vocabStub = env.BINGO_ROOM.getByName('__VOCAB_STORE__');
+          const sheetTabs = await vocabStub.getVocabTabsMeta();
+          return jsonResponse({
+            spreadsheetId: '1Xg0o5PWx3IZIxCbXvIn-anwFNNkIyM0Q1EsG6KVfqsU',
+            sheetUrl: 'https://docs.google.com/spreadsheets/d/1Xg0o5PWx3IZIxCbXvIn-anwFNNkIyM0Q1EsG6KVfqsU/edit',
+            source: 'web-vocab',
+            fetchedAt: Date.now(),
+            sheetTabs,
+            avatars: AVATARS,
+          });
+        }
         const categories = await getCategories(sheetId);
         return jsonResponse({ ...categories, avatars: AVATARS });
       } catch (err) {
         return jsonResponse({ error: err.message || 'โหลดคำศัพท์ไม่สำเร็จ' }, 500);
+      }
+    }
+
+    // Persistent Web Vocabulary CRUD API (Thai & English directly from the web app!)
+    if (pathname === '/api/vocab') {
+      try {
+        const vocabStub = env.BINGO_ROOM.getByName('__VOCAB_STORE__');
+        if (request.method === 'GET') {
+          const tab = url.searchParams.get('tab') || 'ภาษาไทย';
+          return jsonResponse(await vocabStub.getVocabTab(tab));
+        }
+        if (request.method === 'POST') {
+          const body = await request.json();
+          return jsonResponse(await vocabStub.addVocabWord(body || {}), 201);
+        }
+        if (request.method === 'PUT') {
+          const body = await request.json();
+          return jsonResponse(await vocabStub.updateVocabWord(body || {}), 200);
+        }
+        if (request.method === 'DELETE') {
+          const body = await request.json();
+          return jsonResponse(await vocabStub.deleteVocabWord(body || {}), 200);
+        }
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'จัดการคำศัพท์ไม่สำเร็จ' }, 400);
       }
     }
 

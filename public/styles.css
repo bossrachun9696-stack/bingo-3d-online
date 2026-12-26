@@ -1935,10 +1935,154 @@ body[data-theme="toybox"] .winner-title {
   overflow: hidden;
   text-align: center;
 }
+.wmb-cell.is-marked {
+  background: linear-gradient(180deg, #34d399, #059669);
+  color: #ffffff;
+  border: 1.5px solid #a7f3d0;
+}
 .wmb-cell.is-win {
   background: linear-gradient(180deg, #fde047, #d97706);
   color: #3e1f00;
-  box-shadow: 0 0 10px rgba(253, 224, 71, 0.8);
+  border: 1.5px solid #fef9c3;
+  box-shadow: 0 0 12px rgba(253, 224, 71, 0.85);
+}
+
+.winner-board-wrap {
+  width: 100%;
+  max-width: 310px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.winner-board-headers {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 900;
+  color: #fde047;
+}
+body[data-theme="toybox"] .winner-board-headers {
+  color: #d97706;
+}
+.winner-line-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+.win-chip {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.2);
+  border: 1px solid #fde047;
+  color: #fef08a;
+}
+body[data-theme="toybox"] .win-chip {
+  background: #fef9c3;
+  color: #78350f;
+  border-color: #f59e0b;
+}
+.winner-card.is-check-failed .winner-title {
+  color: #fb7185;
+  text-shadow: 0 3px 0 #881337, 0 0 16px rgba(251, 113, 133, 0.6);
+}
+.winner-stats.is-failed-badge {
+  background: rgba(225, 29, 72, 0.2);
+  border: 1px solid rgba(251, 113, 133, 0.6);
+  color: #fecdd3;
+  padding: 6px 12px;
+  border-radius: 12px;
+  font-weight: 600;
+}
+body[data-theme="toybox"] .winner-stats.is-failed-badge {
+  background: #ffe4e6;
+  color: #be123c;
+  border-color: #fda4af;
+}
+
+/* Center-screen Your Turn Roll Modal */
+.my-turn-backdrop {
+  z-index: 85;
+}
+.my-turn-card {
+  text-align: center;
+  align-items: center;
+  max-width: 360px;
+  padding: 22px 18px 18px;
+  border: 2.5px solid #fde047;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72), 0 0 38px rgba(250, 204, 21, 0.45);
+  animation: popModalIn 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes popModalIn {
+  0% { transform: scale(0.75); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.my-turn-cage-wrap {
+  margin-bottom: 2px;
+}
+.my-turn-pill {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe27a, #e5930b);
+  color: #361b00;
+  box-shadow: 0 3px 10px rgba(245, 171, 27, 0.45);
+}
+.my-turn-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1.15;
+}
+.my-turn-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.my-turn-timer-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.my-turn-timer-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.my-turn-timer-row strong {
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: #fb7185;
+}
+.my-turn-roll-btn {
+  padding: 18px 20px;
+  font-size: 24px;
+  border-radius: 20px;
+}
+
+/* Shake animation when player taps an uncalled tile */
+.bingo-tile.is-shake {
+  animation: tileShake 0.36s ease;
+  border-color: #fb7185 !important;
+  box-shadow: 0 0 16px rgba(251, 113, 133, 0.75) !important;
+}
+@keyframes tileShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-4px); }
+  85% { transform: translateX(3px); }
 }
 
 .winner-actions {
@@ -2017,12 +2161,156 @@ body[data-theme="toybox"] .winner-title {
   padding-bottom: 6px;
 }
 
+/* Web Vocabulary Manager Button & Modal */
+.heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vocab-manage-btn {
+  border: 1.5px solid #fde047;
+  background: linear-gradient(180deg, #ffe27a, #e5930b);
+  color: #361b00;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #8a4b00;
+  white-space: nowrap;
+}
+.vocab-manage-btn:active {
+  transform: translateY(2px);
+}
+
+.vocab-modal-card {
+  max-width: 470px;
+  max-height: 88dvh;
+}
+.vtab-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  margin-left: 3px;
+}
+.vocab-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--seg-bg);
+  border: 1px solid var(--pill-border);
+}
+.vocab-add-inputs {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 6px;
+}
+.vocab-add-inputs input {
+  padding: 8px 10px;
+  font-size: 13.5px;
+}
+.vocab-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vocab-search-bar input {
+  padding: 8px 11px;
+  font-size: 13px;
+}
+.vocab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 44dvh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.vocab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--seg-bg);
+  border: 1px solid var(--pill-border);
+}
+.vocab-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.vocab-idx {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 700;
+  min-width: 24px;
+}
+.vocab-word {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+}
+.vocab-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.vocab-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.vocab-act-btn {
+  border: 1px solid var(--pill-border);
+  background: var(--pill-bg);
+  color: var(--text-main);
+  border-radius: 9px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.vocab-act-btn.save {
+  background: linear-gradient(180deg, #34d399, #059669);
+  border-color: #a7f3d0;
+  color: #ffffff;
+}
+.vocab-act-btn.del {
+  background: rgba(225, 29, 72, 0.22);
+  border-color: rgba(251, 113, 133, 0.5);
+  color: #fda4af;
+}
+body[data-theme="toybox"] .vocab-act-btn.del {
+  background: #ffe4e6;
+  color: #be123c;
+}
+.vocab-edit-inputs {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 5px;
+}
+.vocab-edit-inputs input {
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
 @media (max-width: 390px) {
   .room-pill { padding: 4px 8px 4px 10px; gap: 4px; }
   .room-pill strong { font-size: 14.5px; }
   .bingo-tile { font-size: 18px; }
-  .bingo-tile.word-md { font-size: 12px; }
-  .bingo-tile.word-sm { font-size: 10px; }
+  .bingo-tile.word-md { font-size: 12.5px; }
+  .bingo-tile.word-sm { font-size: 10.5px; }
   .drawn-main-value { font-size: 26px; }
   .bingo-cta-3d { min-width: 124px; height: 52px; font-size: 22px; }
+  .vocab-add-inputs, .vocab-edit-inputs { grid-template-columns: 1fr; }
 }
