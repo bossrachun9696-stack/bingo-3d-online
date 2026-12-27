@@ -1461,7 +1461,8 @@
             : isMarked
               ? 'tease-cell is-marked'
               : 'tease-cell';
-      cellsHtml += `<span class="${cls}">${isFree ? '★' : ''}</span>`;
+      const symbol = isFree ? '★' : isWaiting ? '?' : isMarked ? '✓' : '';
+      cellsHtml += `<span class="${cls}">${symbol}</span>`;
     }
 
     const linesSvg = (tease.hotLines || [])
