@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600;700;800;900&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=9" />
 </head>
 <body data-theme="neon">
   <!-- Decorative floating 3D bingo balls in background -->
@@ -51,6 +51,9 @@
           <strong id="top-room-code">----</strong>
           <button id="btn-copy-top" class="mini-copy-btn" title="คัดลอกลิงก์ชวนเพื่อน">📋</button>
         </div>
+        <button id="btn-room-rules" class="icon-btn rules-icon-btn hidden" title="ดูกติกาและรูปแบบบิงโกของห้องนี้" aria-label="กติกาห้องนี้">
+          <span>📜</span>
+        </button>
       </div>
 
       <div class="top-bar-right">
@@ -168,6 +171,7 @@
           <div class="settings-row">
             <div class="setting-info">
               <span class="setting-title">⏱️ จับเวลาต่อตา</span>
+              <span class="setting-desc">ไม่จำกัด = รอเพื่อน 30 วิ ถ้าไม่กด ใครก็ได้กดสุ่มแทน</span>
             </div>
             <div class="seg-control" id="seg-turn-timer">
               <button type="button" class="seg-btn active" data-value="0">ไม่จำกัด</button>
@@ -175,6 +179,16 @@
               <button type="button" class="seg-btn" data-value="45">45 วิ</button>
               <button type="button" class="seg-btn" data-value="60">60 วิ</button>
             </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="setting-info">
+              <span class="setting-title">🏆 ตำแหน่งบิงโกพิเศษ</span>
+              <span id="lobby-patterns-summary" class="setting-desc">มาตรฐาน 3 แนว (กดเพิ่มรูปแบบพิเศษได้)</span>
+            </div>
+            <button id="btn-lobby-patterns" type="button" class="btn-3d btn-teal pattern-open-btn">
+              <span>⭐ เพิ่มกติกา</span>
+            </button>
           </div>
 
           <!-- Extra Math Settings (visible when Math mode selected) -->
@@ -545,6 +559,16 @@
           </div>
         </div>
 
+        <div class="settings-row">
+          <div class="setting-info">
+            <span class="setting-title">🏆 ตำแหน่งบิงโกพิเศษ</span>
+            <span id="rs-patterns-summary" class="setting-desc">มาตรฐาน 3 แนว</span>
+          </div>
+          <button id="btn-rs-patterns" type="button" class="btn-3d btn-teal pattern-open-btn">
+            <span>⭐ ตั้งกติกาเพิ่ม</span>
+          </button>
+        </div>
+
         <div id="rs-math-extra" class="extra-settings hidden">
           <div class="settings-row">
             <div class="setting-info"><span class="setting-title">🧮 ระดับโจทย์</span></div>
@@ -783,7 +807,82 @@
     </div>
   </div>
 
+  <!-- ===================================================== -->
+  <!-- MODAL: HOST CUSTOM BINGO WIN PATTERN BUILDER          -->
+  <!-- ===================================================== -->
+  <div id="modal-pattern-builder" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-pb-title">
+    <div class="modal-card pb-modal-card panel-3d">
+      <div class="modal-header">
+        <h3 id="modal-pb-title">🏆 กำหนดตำแหน่งการบิงโกพิเศษ</h3>
+        <button id="btn-close-pb" class="icon-btn-sm" aria-label="ปิด">✕</button>
+      </div>
+
+      <div class="pb-standard-banner">
+        <span>✅ กติกามาตรฐาน 3 แนว (แนวนอน / แนวตั้ง / แนวทแยง) เปิดใช้งานเสมอทุกรอบ</span>
+      </div>
+
+      <div class="pb-section-label">1. แตะเปิดรูปแบบพิเศษยอดฮิต (เลือกกี่แบบก็ได้):</div>
+      <div id="pb-presets-grid" class="pb-presets-grid"></div>
+
+      <div class="modal-divider"></div>
+
+      <div class="pb-section-label">2. หรือจิ้มวาดรูปแบบบิงโกเองบนกระดาน 5×5:</div>
+      <div class="pb-custom-designer">
+        <div class="pb-draw-board-wrap">
+          <div id="pb-draw-grid" class="pb-draw-grid" aria-label="กระดานวาดตำแหน่งบิงโก 5x5"></div>
+          <div class="pb-draw-tools">
+            <span id="pb-draw-count" class="mini-pill">เลือก 0 ช่อง</span>
+            <button id="btn-pb-clear-draw" type="button" class="btn-mini">🧹 ล้าง</button>
+          </div>
+        </div>
+        <div class="pb-draw-form">
+          <input id="input-pb-name" type="text" maxlength="24" placeholder="ตั้งชื่อสูตร เช่น รูปตัว L, หัวใจ" autocomplete="off" />
+          <p class="pb-draw-hint">แตะเลือกช่องสีทองอย่างน้อย 3 ช่อง แล้วกดปุ่มเพิ่มด้านล่าง</p>
+          <button id="btn-pb-add-custom" type="button" class="btn-3d btn-teal">➕ เพิ่มรูปแบบนี้</button>
+        </div>
+      </div>
+
+      <div id="pb-custom-list" class="pb-custom-list"></div>
+
+      <button id="btn-pb-done" type="button" class="cta-btn-3d cta-emerald">
+        <span>✅ บันทึกกติกาบิงโก</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ===================================================== -->
+  <!-- MODAL: FULL-SCREEN ROOM RULES & VISUAL WIN PATTERNS   -->
+  <!-- ===================================================== -->
+  <div id="modal-room-rules" class="modal-backdrop rules-fullscreen-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-rules-title">
+    <div class="modal-card rules-fullscreen-card panel-3d">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-rules-title">📜 กติกา & ตำแหน่งบิงโกของห้องนี้</h3>
+          <div id="rules-room-subtitle" class="rules-room-subtitle">ห้อง ----</div>
+        </div>
+        <button id="btn-close-rules" class="icon-btn-sm" aria-label="ปิด">✕</button>
+      </div>
+
+      <!-- Summary Chips of Room Settings -->
+      <div id="rules-meta-chips" class="rules-meta-chips"></div>
+
+      <!-- Visual 5x5 Winning Patterns Gallery -->
+      <div class="rules-section-title">🏆 รูปแบบที่บิงโกชนะได้ในห้องนี้:</div>
+      <div id="rules-patterns-gallery" class="rules-patterns-gallery"></div>
+
+      <!-- Clear Readable Rules Box -->
+      <div class="rules-read-box">
+        <div class="rules-section-title">📖 กติกาการเล่นของห้องนี้:</div>
+        <ul id="rules-bullets-list" class="rules-bullets-list"></ul>
+      </div>
+
+      <button id="btn-rules-confirm" type="button" class="cta-btn-3d cta-amber">
+        <span>✅ เข้าใจกติกาแล้ว — ลุยเลย!</span>
+      </button>
+    </div>
+  </div>
+
   <script src="/sound.js"></script>
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>

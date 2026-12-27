@@ -18,10 +18,29 @@ const WIN_LINES = [
   [0, 6, 12, 18, 24], [4, 8, 12, 16, 20],
 ];
 
+const STANDARD_LINE_NAMES = [
+  'แนวนอน แถว 1', 'แนวนอน แถว 2', 'แนวนอน แถว 3', 'แนวนอน แถว 4', 'แนวนอน แถว 5',
+  'แนวตั้ง แถว B', 'แนวตั้ง แถว I', 'แนวตั้ง แถว N', 'แนวตั้ง แถว G', 'แนวตั้ง แถว O',
+  'แนวทแยง ↘', 'แนวทแยง ↙',
+];
+
+const EXTRA_PATTERN_PRESETS = {
+  corners: { id: 'corners', name: '🔲 4 มุม', cells: [0, 4, 20, 24] },
+  diamond: { id: 'diamond', name: '🔷 รูปเพชร', cells: [2, 10, 14, 22] },
+  plus: { id: 'plus', name: '➕ เครื่องหมายบวก (+)', cells: [2, 7, 10, 11, 12, 13, 14, 17, 22] },
+  big_x: { id: 'big_x', name: '❌ กากบาทใหญ่ (X)', cells: [0, 4, 6, 8, 12, 16, 18, 20, 24] },
+  frame: {
+    id: 'frame',
+    name: '⬜ กรอบรอบนอก',
+    cells: [0, 1, 2, 3, 4, 5, 9, 10, 14, 15, 19, 20, 21, 22, 23, 24],
+  },
+};
+
 const ROLL_SPIN_MS = 1200;
 const REVEAL_PAUSE_MS = 5000;
 const ROULETTE_MS_MULTI = 1800;
 const ROULETTE_MS_SOLO = 600;
+const ASSIST_WAIT_MS = 30000;
 
 function shuffle(arr) {
   const copy = [...arr];
@@ -80,6 +99,48 @@ function generateAutoBoard(pool, freeCenter, existingBoard = null) {
   return board;
 }
 
+function sanitizeExtraPatterns(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((id) => typeof id === 'string' && EXTRA_PATTERN_PRESETS[id]))];
+}
+
+function sanitizeCustomPatterns(raw) {
+  if (!Array.isArray(raw)) return [];
+  const clean = [];
+  for (let i = 0; i < raw.length && clean.length < 6; i++) {
+    const p = raw[i];
+    if (!p || !Array.isArray(p.cells)) continue;
+    const cells = [
+      ...new Set(p.cells.filter((n) => Number.isInteger(n) && n >= 0 && n < 25)),
+    ].sort((a, b) => a - b);
+    if (cells.length < 3) continue;
+    const name = String(p.name || '').trim().slice(0, 24) || `สูตรพิเศษ ${clean.length + 1}`;
+    const id =
+      typeof p.id === 'string' && p.id.trim() ? p.id.trim().slice(0, 24) : `custom_${clean.length + 1}`;
+    clean.push({ id, name, cells });
+  }
+  return clean;
+}
+
+function getActiveWinPatterns(settings) {
+  const list = WIN_LINES.map((cells, idx) => ({
+    id: `std_${idx}`,
+    name: STANDARD_LINE_NAMES[idx],
+    cells,
+    isStandard: true,
+  }));
+  for (const presetId of settings?.extraPatterns || []) {
+    const preset = EXTRA_PATTERN_PRESETS[presetId];
+    if (preset) {
+      list.push({ id: preset.id, name: preset.name, cells: preset.cells, isStandard: false });
+    }
+  }
+  for (const cp of settings?.customPatterns || []) {
+    list.push({ id: cp.id, name: `⭐ ${cp.name}`, cells: cp.cells, isStandard: false });
+  }
+  return list;
+}
+
 function sanitizeSettings(raw = {}) {
   const mode = typeof raw.mode === 'string' && raw.mode.trim() ? raw.mode.trim() : 'numbers';
   const mathDifficulty = raw.mathDifficulty === 'easy' ? 'easy' : 'all';
@@ -92,6 +153,8 @@ function sanitizeSettings(raw = {}) {
   const showEnglishHints = Boolean(raw.showEnglishHints);
   const customSheetId =
     typeof raw.customSheetId === 'string' && raw.customSheetId.trim() ? raw.customSheetId.trim() : null;
+  const extraPatterns = sanitizeExtraPatterns(raw.extraPatterns);
+  const customPatterns = sanitizeCustomPatterns(raw.customPatterns);
 
   return {
     mode,
@@ -102,6 +165,8 @@ function sanitizeSettings(raw = {}) {
     turnSeconds,
     showEnglishHints,
     customSheetId,
+    extraPatterns,
+    customPatterns,
   };
 }
 
@@ -591,7 +656,18 @@ export class BingoRoomDO extends DurableObject {
 
     const prevMode = this.room.settings.mode;
     const prevFree = this.room.settings.freeCenter;
+    const prevRulesSig = JSON.stringify({
+      extraPatterns: this.room.settings.extraPatterns || [],
+      customPatterns: this.room.settings.customPatterns || [],
+      freeCenter: prevFree,
+    });
     const merged = sanitizeSettings({ ...this.room.settings, ...newSettings });
+    const nextRulesSig = JSON.stringify({
+      extraPatterns: merged.extraPatterns,
+      customPatterns: merged.customPatterns,
+      freeCenter: merged.freeCenter,
+    });
+    const rulesChanged = prevRulesSig !== nextRulesSig;
 
     let resetBoards = false;
     if (merged.mode !== prevMode || merged.customSheetId !== this.room.settings.customSheetId) {
@@ -617,7 +693,10 @@ export class BingoRoomDO extends DurableObject {
     this.broadcastRoomState({
       type: 'settings_updated',
       resetBoards,
-      message: '⚙️ หัวหน้าห้องอัปเดตโหมด/ตั้งค่าห้องแล้ว!',
+      rulesChanged,
+      message: rulesChanged
+        ? '⭐ หัวหน้าห้องอัปเดตกติกาการบิงโกใหม่แล้ว!'
+        : '⚙️ หัวหน้าห้องอัปเดตโหมด/ตั้งค่าห้องแล้ว!',
     });
   }
 
@@ -724,9 +803,11 @@ export class BingoRoomDO extends DurableObject {
       return;
     }
 
+    const now = Date.now();
     const seconds = this.room.settings.turnSeconds;
     this.room.turnState = 'waiting_roll';
-    this.room.turnDeadlineAt = seconds > 0 ? Date.now() + seconds * 1000 : null;
+    this.room.turnReadyAt = now;
+    this.room.turnDeadlineAt = seconds > 0 ? now + seconds * 1000 : null;
     this.room.pendingAlarmAction = seconds > 0 ? 'auto_roll_timeout' : null;
     this.saveRoom();
 
@@ -734,11 +815,12 @@ export class BingoRoomDO extends DurableObject {
       type: 'turn_ready',
       currentRollerId: roller.id,
       currentRollerName: roller.name,
+      turnReadyAt: this.room.turnReadyAt,
       turnDeadlineAt: this.room.turnDeadlineAt,
     });
 
     if (seconds > 0) {
-      await this.ctx.storage.setAlarm(Date.now() + seconds * 1000 + 300);
+      await this.ctx.storage.setAlarm(now + seconds * 1000 + 300);
     }
   }
 
@@ -755,17 +837,26 @@ export class BingoRoomDO extends DurableObject {
       throw new Error('ตานี้ยังไม่ถึงคิวคุณกดสุ่มนะ');
     }
 
+    if (!isRoller && !isHostSkip && isUnlimitedAssist) {
+      const elapsed = Date.now() - (this.room.turnReadyAt || 0);
+      if (elapsed < ASSIST_WAIT_MS - 500) {
+        const remainSec = Math.ceil((ASSIST_WAIT_MS - elapsed) / 1000);
+        throw new Error(`รอให้เพื่อนกดเองก่อนนะ (อีก ${remainSec} วิถึงกดสุ่มแทนได้)`);
+      }
+    }
+
     const rollerLabel = isRoller
       ? player.name
       : isHostSkip
         ? `${player.name} (หัวหน้าห้องสุ่มแทน)`
-        : `${player.name} (กดสุ่มแทน)`;
+        : `${player.name} (กดสุ่มแทนหลังครบ 30 วิ)`;
     await this.beginRollAnimation(rollerLabel);
   }
 
   async beginRollAnimation(drawnByName) {
     if (this.room.phase !== 'playing' || this.room.drawDeck.length === 0) return;
     this.room.turnState = 'rolling';
+    this.room.turnReadyAt = null;
     this.room.turnDeadlineAt = null;
     this.room.pendingRollByName = drawnByName;
     this.room.pendingAlarmAction = 'complete_roll';
@@ -887,23 +978,25 @@ export class BingoRoomDO extends DurableObject {
     const markedSet = new Set(player.markedIndices);
     if (this.room.settings.freeCenter) markedSet.add(12);
 
-    const lineInfos = WIN_LINES.map((line) => {
-      const missing = line.filter((idx) => !markedSet.has(idx));
-      return { line, missing };
+    const activePatterns = getActiveWinPatterns(this.room.settings);
+    const patternInfos = activePatterns.map((pat) => {
+      const missing = pat.cells.filter((idx) => !markedSet.has(idx));
+      return { ...pat, missing };
     });
-    const minRemaining = Math.min(...lineInfos.map((l) => l.missing.length));
-    const oneAwayCount = lineInfos.filter((l) => l.missing.length === 1).length;
-    const zeroAwayCount = lineInfos.filter((l) => l.missing.length === 0).length;
+    const minRemaining = Math.min(...patternInfos.map((l) => l.missing.length));
+    const oneAwayCount = patternInfos.filter((l) => l.missing.length === 1).length;
+    const zeroAwayCount = patternInfos.filter((l) => l.missing.length === 0).length;
     const hotInfos =
-      minRemaining <= 2 ? lineInfos.filter((l) => l.missing.length === minRemaining) : [];
-    const hotLines = hotInfos.map((l) => l.line);
-    const hotLineCells = [...new Set(hotLines.flat())];
+      minRemaining <= 2 ? patternInfos.filter((l) => l.missing.length === minRemaining) : [];
+    // Only draw straight SVG lines for 5-cell standard lines; custom/extra patterns highlight via cells!
+    const hotLines = hotInfos.filter((l) => l.isStandard).map((l) => l.cells);
+    const hotLineCells = [...new Set(hotInfos.flatMap((l) => l.cells))];
     const waitingCells = [...new Set(hotInfos.flatMap((l) => l.missing))];
 
     player.lastTeaseAt = now;
     this.saveRoom();
 
-    // Intentionally omits all numbers/words — only shares marked positions & hot lines
+    // Intentionally omits all numbers/words — only shares marked positions & hot patterns
     this.broadcastRaw({
       type: 'board_teased',
       tease: {
@@ -934,17 +1027,18 @@ export class BingoRoomDO extends DurableObject {
     if (this.room.settings.freeCenter) markedSet.add(12);
     const drawnSet = new Set(this.room.drawnIds);
 
-    let winningLine = null;
+    let winningPattern = null;
     let hasMarkedUnverifiedLine = false;
+    const activePatterns = getActiveWinPatterns(this.room.settings);
 
-    for (const line of WIN_LINES) {
-      if (!line.every((idx) => markedSet.has(idx))) continue;
-      const allVerified = line.every((idx) => {
+    for (const pat of activePatterns) {
+      if (!pat.cells.every((idx) => markedSet.has(idx))) continue;
+      const allVerified = pat.cells.every((idx) => {
         if (this.room.settings.freeCenter && idx === 12) return true;
         return drawnSet.has(player.board[idx]);
       });
       if (allVerified) {
-        winningLine = line;
+        winningPattern = pat;
         break;
       }
       hasMarkedUnverifiedLine = true;
@@ -955,12 +1049,18 @@ export class BingoRoomDO extends DurableObject {
       id === 'FREE' ? 'FREE' : (poolMap.get(id)?.label ?? id)
     );
 
-    if (!winningLine) {
+    if (!winningPattern) {
+      const hasExtra =
+        (this.room.settings.extraPatterns?.length || 0) +
+          (this.room.settings.customPatterns?.length || 0) >
+        0;
       const reason = hasMarkedUnverifiedLine
         ? this.room.settings.mode === 'math'
           ? 'ยังไม่บิงโก! มีบางช่องที่ตัวเลขยังไม่ออกหรือคิดเลขคลาดเคลื่อน'
           : 'ยังไม่บิงโก! มีบางช่องที่คำ/ตัวเลขยังไม่ถูกสุ่มออก'
-        : 'ยังไม่ครบ 1 แถว (ต้องเรียงครบ 5 ช่อง แนวนอน แนวตั้ง หรือแนวทแยง)';
+        : hasExtra
+          ? 'ยังไม่ครบตามกติกาห้องนี้ (กดดูรูปแนวชนะได้ที่ปุ่ม 📜 กติกาห้อง)'
+          : 'ยังไม่ครบ 1 แถว (ต้องเรียงครบ 5 ช่อง แนวนอน แนวตั้ง หรือแนวทแยง)';
 
       this.broadcastRaw({
         type: 'bingo_check_failed',
@@ -981,6 +1081,7 @@ export class BingoRoomDO extends DurableObject {
     await this.ctx.storage.deleteAlarm();
     this.room.phase = 'finished';
     this.room.turnState = 'idle';
+    this.room.turnReadyAt = null;
     this.room.turnDeadlineAt = null;
     this.room.revealEndsAt = null;
     this.room.pendingAlarmAction = null;
@@ -989,8 +1090,9 @@ export class BingoRoomDO extends DurableObject {
       name: player.name,
       avatar: player.avatar,
       avatarImage: player.avatarImage || null,
-      winningLine,
-      winningLabels: winningLine.map((idx) => boardLabels[idx]),
+      winningLine: winningPattern.cells,
+      winningPatternName: winningPattern.name,
+      winningLabels: winningPattern.cells.map((idx) => boardLabels[idx]),
       board: boardLabels,
       markedIndices: [...markedSet],
       turnsPlayed: this.room.history.length,
@@ -1018,6 +1120,7 @@ export class BingoRoomDO extends DurableObject {
     this.room.turnBag = [];
     this.room.turnState = 'idle';
     this.room.currentRollerId = null;
+    this.room.turnReadyAt = null;
     this.room.turnDeadlineAt = null;
     this.room.revealEndsAt = null;
     this.room.pendingRollByName = null;
@@ -1120,6 +1223,7 @@ export class BingoRoomDO extends DurableObject {
       history: this.room.history.map((e) => this.serializeHistoryEntry(e)),
       turnState: this.room.turnState,
       currentRollerId: this.room.currentRollerId,
+      turnReadyAt: this.room.turnReadyAt || null,
       turnDeadlineAt: this.room.turnDeadlineAt,
       revealEndsAt: this.room.revealEndsAt,
       winner: this.room.winner,

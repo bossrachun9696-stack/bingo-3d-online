@@ -11,6 +11,20 @@
     [0, 6, 12, 18, 24], [4, 8, 12, 16, 20],
   ];
 
+  const EXTRA_PATTERN_PRESETS = [
+    { id: 'corners', name: '🔲 4 มุม', cells: [0, 4, 20, 24] },
+    { id: 'diamond', name: '🔷 รูปเพชร', cells: [2, 10, 14, 22] },
+    { id: 'plus', name: '➕ เครื่องหมาย +', cells: [2, 7, 10, 11, 12, 13, 14, 17, 22] },
+    { id: 'big_x', name: '❌ กากบาท X', cells: [0, 4, 6, 8, 12, 16, 18, 20, 24] },
+    {
+      id: 'frame',
+      name: '⬜ กรอบรอบนอก',
+      cells: [0, 1, 2, 3, 4, 5, 9, 10, 14, 15, 19, 20, 21, 22, 23, 24],
+    },
+  ];
+
+  const ASSIST_WAIT_MS = 30000;
+
   const AVATARS = ['👦', '👧', '🦊', '🐱', '🐶', '🐼', '🐰', '🦁', '🐸', '🤖', '🦄', '🐨'];
 
   const STAR_SVG = `
@@ -37,12 +51,22 @@
     turnMode: 'fair',
     turnSeconds: 0,
     mathDifficulty: 'all',
+    extraPatterns: [],
+    customPatterns: [],
 
     // In-room Host settings draft
     rsMode: 'numbers',
     rsTurnMode: 'fair',
     rsTurnSeconds: 0,
     rsMathDiff: 'all',
+    rsExtraPatterns: [],
+    rsCustomPatterns: [],
+
+    // Pattern Builder working draft
+    pbTarget: 'lobby',
+    pbExtra: [],
+    pbCustom: [],
+    pbDrawCells: new Set(),
 
     // Active room state
     currentView: 'lobby',
@@ -57,6 +81,7 @@
 
     // Timers / Animations
     countdownInterval: null,
+    assistInterval: null,
     rouletteInterval: null,
     lastTickSecond: null,
     lastDrawnTurnSeen: 0,
@@ -82,6 +107,7 @@
     topRoomPill: $('top-room-pill'),
     topRoomCode: $('top-room-code'),
     btnCopyTop: $('btn-copy-top'),
+    btnRoomRules: $('btn-room-rules'),
     btnOpenHelp: $('btn-open-help'),
     btnOpenTheme: $('btn-open-theme'),
     themeChipLabel: $('theme-chip-label'),
@@ -235,6 +261,30 @@
     btnTourSkip: $('btn-tour-skip'),
     btnTourNext: $('btn-tour-next'),
 
+    btnLobbyPatterns: $('btn-lobby-patterns'),
+    lobbyPatternsSummary: $('lobby-patterns-summary'),
+    btnRsPatterns: $('btn-rs-patterns'),
+    rsPatternsSummary: $('rs-patterns-summary'),
+
+    modalPatternBuilder: $('modal-pattern-builder'),
+    btnClosePb: $('btn-close-pb'),
+    pbPresetsGrid: $('pb-presets-grid'),
+    pbDrawGrid: $('pb-draw-grid'),
+    pbDrawCount: $('pb-draw-count'),
+    btnPbClearDraw: $('btn-pb-clear-draw'),
+    inputPbName: $('input-pb-name'),
+    btnPbAddCustom: $('btn-pb-add-custom'),
+    pbCustomList: $('pb-custom-list'),
+    btnPbDone: $('btn-pb-done'),
+
+    modalRoomRules: $('modal-room-rules'),
+    btnCloseRules: $('btn-close-rules'),
+    rulesRoomSubtitle: $('rules-room-subtitle'),
+    rulesMetaChips: $('rules-meta-chips'),
+    rulesPatternsGallery: $('rules-patterns-gallery'),
+    rulesBulletsList: $('rules-bullets-list'),
+    btnRulesConfirm: $('btn-rules-confirm'),
+
     toastContainer: $('toast-container'),
   };
 
@@ -276,6 +326,7 @@
     const inRoom = viewName !== 'lobby';
     dom.btnHome.classList.toggle('hidden', !inRoom);
     dom.topRoomPill.classList.toggle('hidden', !inRoom);
+    dom.btnRoomRules.classList.toggle('hidden', !inRoom);
     if (changed) {
       if (state.activeTour) closeTour(false);
       maybeAutoStartTour(viewName);
@@ -565,6 +616,9 @@
           state.localMarked = new Set(state.room.settings.freeCenter ? [12] : []);
           state.selectedCellIndex = findFirstEmptyCell(state.localBoard, state.room.settings.freeCenter);
           renderSetupView();
+        }
+        if (msg.rulesChanged && state.room && state.room.hostId !== state.playerId) {
+          showRoomRulesModal(state.room, true);
         }
         showToast(msg.message || '⚙️ อัปเดตการตั้งค่าห้องแล้ว!', 'info', 3000);
         break;
@@ -1072,7 +1126,9 @@
 
     if (room.turnState === 'waiting_roll' && roller) {
       dom.stageCage.classList.remove('is-spinning');
+      dom.btnHostSkip.classList.remove('is-assist-ready');
       if (isMyTurn) {
+        stopAssistWaitLoop();
         dom.turnStatusPill.textContent = '🔥 ตานี้ตาคุณ! เช็กกระดานเสร็จแล้วกดสุ่มได้เลย';
         dom.btnRollNow.classList.remove('hidden');
         dom.waitingRollerBanner.classList.add('hidden');
@@ -1081,16 +1137,22 @@
         dom.turnStatusPill.innerHTML = `🎯 ตานี้ ${renderAvatarHtml(roller.avatar, roller.avatarImage, 'chip-avatar-photo')} ${escapeHtml(roller.name)} กดสุ่ม`;
         dom.btnRollNow.classList.add('hidden');
         dom.waitingRollerBanner.classList.remove('hidden');
-        const canAssistRoll = isHost || room.settings.turnSeconds === 0;
-        dom.waitingRollerBanner.textContent =
-          room.settings.turnSeconds === 0
-            ? `กำลังรอ ${roller.name} กดสุ่ม... (ถ้าไม่กด เพื่อนกดสุ่มแทนได้)`
-            : `กำลังรอ ${roller.name} กดสุ่ม... (กดติ๊กกระดานด้านล่างได้เลย)`;
-        dom.btnHostSkip.classList.toggle('hidden', !canAssistRoll);
-        dom.btnHostSkip.title = isHost ? 'หัวหน้าห้องกดสุ่มแทน' : 'กดสุ่มแทนถ้าเพื่อนไม่กด';
+        if (isHost) {
+          stopAssistWaitLoop();
+          dom.waitingRollerBanner.textContent = `กำลังรอ ${roller.name} กดสุ่ม... (กดติ๊กกระดานด้านล่างได้เลย)`;
+          dom.btnHostSkip.classList.remove('hidden');
+          dom.btnHostSkip.title = 'หัวหน้าห้องกดสุ่มแทน';
+        } else if (room.settings.turnSeconds === 0) {
+          startAssistWaitLoop(room.turnReadyAt || Date.now(), roller.name);
+        } else {
+          stopAssistWaitLoop();
+          dom.waitingRollerBanner.textContent = `กำลังรอ ${roller.name} กดสุ่ม... (กดติ๊กกระดานด้านล่างได้เลย)`;
+          dom.btnHostSkip.classList.add('hidden');
+        }
       }
       startCountdownLoop(room.turnDeadlineAt, room.settings.turnSeconds, false);
     } else if (room.turnState === 'revealing') {
+      stopAssistWaitLoop();
       dom.stageCage.classList.remove('is-spinning');
       dom.turnStatusPill.textContent = '✨ เช็กกระดานของตัวเองได้เลย!';
       dom.btnRollNow.classList.add('hidden');
@@ -1099,12 +1161,48 @@
       dom.waitingRollerBanner.textContent = 'พักให้ทุกคนเช็กกระดานสักครู่ ก่อนสุ่มตาถัดไป...';
       startCountdownLoop(room.revealEndsAt, 5, true);
     } else {
+      stopAssistWaitLoop();
       dom.btnRollNow.classList.add('hidden');
       dom.btnHostSkip.classList.add('hidden');
       dom.waitingRollerBanner.classList.remove('hidden');
       dom.waitingRollerBanner.textContent =
         room.remainingCount === 0 ? 'สุ่มครบ 75 ตัวแล้ว!' : 'กำลังสุ่มชื่อคนกด...';
       stopCountdownLoop();
+    }
+  }
+
+  function startAssistWaitLoop(turnReadyAt, rollerName) {
+    stopAssistWaitLoop();
+    const readyAt = turnReadyAt || Date.now();
+
+    function tick() {
+      const elapsed = Date.now() - readyAt;
+      const remainMs = Math.max(0, ASSIST_WAIT_MS - elapsed);
+      if (remainMs <= 0) {
+        dom.waitingRollerBanner.textContent = `⏰ เกิน 30 วิแล้ว! เพื่อนคนไหนก็กดสุ่มแทน ${rollerName} ได้เลย`;
+        dom.btnHostSkip.classList.remove('hidden');
+        dom.btnHostSkip.classList.add('is-assist-ready');
+        dom.btnHostSkip.title = 'กดสุ่มแทนเพื่อน';
+        stopAssistWaitLoop(false);
+        return;
+      }
+      const remainSec = Math.ceil(remainMs / 1000);
+      dom.waitingRollerBanner.textContent = `กำลังรอ ${rollerName} กดสุ่ม... (อีก ${remainSec} วิ เพื่อนกดสุ่มแทนได้)`;
+      dom.btnHostSkip.classList.add('hidden');
+      dom.btnHostSkip.classList.remove('is-assist-ready');
+    }
+
+    tick();
+    state.assistInterval = setInterval(tick, 250);
+  }
+
+  function stopAssistWaitLoop(resetStyle = true) {
+    if (state.assistInterval) {
+      clearInterval(state.assistInterval);
+      state.assistInterval = null;
+    }
+    if (resetStyle && dom.btnHostSkip) {
+      dom.btnHostSkip.classList.remove('is-assist-ready');
     }
   }
 
@@ -1153,10 +1251,25 @@
     dom.timerBarFill.style.width = '100%';
   }
 
+  function getClientActiveWinCellSets() {
+    const sets = [...WIN_LINES];
+    const s = state.room?.settings;
+    if (s) {
+      for (const id of s.extraPatterns || []) {
+        const preset = EXTRA_PATTERN_PRESETS.find((p) => p.id === id);
+        if (preset) sets.push(preset.cells);
+      }
+      for (const cp of s.customPatterns || []) {
+        if (Array.isArray(cp.cells) && cp.cells.length >= 3) sets.push(cp.cells);
+      }
+    }
+    return sets;
+  }
+
   function computeAlmostBingoCells() {
     const almostSet = new Set();
-    for (const line of WIN_LINES) {
-      const unmarked = line.filter((idx) => !state.localMarked.has(idx));
+    for (const cells of getClientActiveWinCellSets()) {
+      const unmarked = cells.filter((idx) => !state.localMarked.has(idx));
       if (unmarked.length === 1) {
         almostSet.add(unmarked[0]);
       }
@@ -1441,7 +1554,8 @@
     dom.winnerTitle.textContent = 'BINGO!!';
     dom.winnerSubtitle.innerHTML = `${renderAvatarHtml(winner.avatar, winner.avatarImage, 'winner-avatar-photo')} ${escapeHtml(winner.name)} บิงโกแล้ว!`;
     dom.winnerStats.classList.remove('is-failed-badge');
-    dom.winnerStats.textContent = `✅ ตรวจแล้วออกครบทุกตัว • ชนะในตาที่ ${winner.turnsPlayed}`;
+    const patLabel = winner.winningPatternName ? `รูปแบบ: ${winner.winningPatternName} • ` : '';
+    dom.winnerStats.textContent = `✅ ${patLabel}ชนะในตาที่ ${winner.turnsPlayed}`;
 
     if (Array.isArray(winner.winningLabels) && winner.winningLabels.length > 0) {
       dom.winnerLineChips.innerHTML = winner.winningLabels
@@ -1576,6 +1690,8 @@
     state.rsTurnMode = s.turnMode;
     state.rsTurnSeconds = s.turnSeconds;
     state.rsMathDiff = s.mathDifficulty;
+    state.rsExtraPatterns = [...(s.extraPatterns || [])];
+    state.rsCustomPatterns = (s.customPatterns || []).map((c) => ({ ...c, cells: [...c.cells] }));
 
     dom.rsFreeCenter.checked = Boolean(s.freeCenter);
     dom.rsMathAnswer.checked = Boolean(s.mathShowAnswerInHistory);
@@ -1584,6 +1700,7 @@
     setSegActive(dom.rsTurnTimer, s.turnSeconds);
     setSegActive(dom.rsMathDiff, s.mathDifficulty);
 
+    updatePatternSummaries();
     renderRoomSettingsModeGrid();
     dom.modalRoomSettings.classList.remove('hidden');
   }
@@ -1645,9 +1762,248 @@
         mathDifficulty: state.rsMathDiff,
         mathShowAnswerInHistory: dom.rsMathAnswer.checked,
         showEnglishHints: dom.rsVocabHint.checked,
+        extraPatterns: [...state.rsExtraPatterns],
+        customPatterns: state.rsCustomPatterns.map((c) => ({ ...c, cells: [...c.cells] })),
       },
     });
     dom.modalRoomSettings.classList.add('hidden');
+  }
+
+  // =========================================================================
+  // HOST CUSTOM WIN PATTERN BUILDER & FULL-SCREEN ROOM RULES GALLERY
+  // =========================================================================
+  function buildMiniPatternHtml(cells, isSpecial = false) {
+    const cellSet = new Set(cells || []);
+    let html = '<div class="mini-pattern-5x5" aria-hidden="true">';
+    for (let i = 0; i < 25; i++) {
+      const cls = cellSet.has(i) ? (isSpecial ? 'on is-special' : 'on') : '';
+      html += `<i class="${cls}"></i>`;
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function formatPatternsSummary(extraIds, customList) {
+    const total = (extraIds?.length || 0) + (customList?.length || 0);
+    if (total === 0) return 'มาตรฐาน 3 แนว (กดเพิ่มรูปแบบพิเศษได้)';
+    const names = [];
+    for (const id of extraIds || []) {
+      const p = EXTRA_PATTERN_PRESETS.find((x) => x.id === id);
+      if (p) names.push(p.name);
+    }
+    for (const cp of customList || []) {
+      names.push(`⭐ ${cp.name}`);
+    }
+    return `มาตรฐาน 3 แนว + เพิ่ม ${total} แบบ (${names.slice(0, 2).join(', ')}${names.length > 2 ? '…' : ''})`;
+  }
+
+  function updatePatternSummaries() {
+    if (dom.lobbyPatternsSummary) {
+      dom.lobbyPatternsSummary.textContent = formatPatternsSummary(
+        state.extraPatterns,
+        state.customPatterns
+      );
+    }
+    if (dom.rsPatternsSummary) {
+      dom.rsPatternsSummary.textContent = formatPatternsSummary(
+        state.rsExtraPatterns,
+        state.rsCustomPatterns
+      );
+    }
+  }
+
+  function openPatternBuilder(target) {
+    state.pbTarget = target;
+    const srcExtra = target === 'room' ? state.rsExtraPatterns : state.extraPatterns;
+    const srcCustom = target === 'room' ? state.rsCustomPatterns : state.customPatterns;
+    state.pbExtra = [...srcExtra];
+    state.pbCustom = srcCustom.map((c) => ({ ...c, cells: [...c.cells] }));
+    state.pbDrawCells = new Set();
+    dom.inputPbName.value = '';
+    renderPatternBuilder();
+    dom.modalPatternBuilder.classList.remove('hidden');
+  }
+
+  function renderPatternBuilder() {
+    // 1. Preset toggle cards
+    dom.pbPresetsGrid.innerHTML = '';
+    for (const preset of EXTRA_PATTERN_PRESETS) {
+      const isSelected = state.pbExtra.includes(preset.id);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `pb-preset-card${isSelected ? ' is-selected' : ''}`;
+      card.innerHTML = `
+        <span class="pb-preset-check">✓</span>
+        ${buildMiniPatternHtml(preset.cells, true)}
+        <span class="pb-preset-name">${escapeHtml(preset.name)}</span>
+      `;
+      card.addEventListener('click', () => {
+        window.BingoSound.playPop();
+        if (state.pbExtra.includes(preset.id)) {
+          state.pbExtra = state.pbExtra.filter((id) => id !== preset.id);
+        } else {
+          state.pbExtra.push(preset.id);
+        }
+        renderPatternBuilder();
+      });
+      dom.pbPresetsGrid.appendChild(card);
+    }
+
+    // 2. Interactive 5x5 custom draw board
+    dom.pbDrawGrid.innerHTML = '';
+    for (let i = 0; i < 25; i++) {
+      const isOn = state.pbDrawCells.has(i);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `pb-draw-cell${isOn ? ' is-on' : ''}`;
+      btn.textContent = i === 12 ? '★' : isOn ? '✓' : '';
+      btn.addEventListener('click', () => {
+        window.BingoSound.playPop();
+        if (state.pbDrawCells.has(i)) state.pbDrawCells.delete(i);
+        else state.pbDrawCells.add(i);
+        renderPatternBuilder();
+      });
+      dom.pbDrawGrid.appendChild(btn);
+    }
+    dom.pbDrawCount.textContent = `เลือก ${state.pbDrawCells.size} ช่อง`;
+
+    // 3. Added custom patterns list
+    dom.pbCustomList.innerHTML = '';
+    state.pbCustom.forEach((cp, idx) => {
+      const row = document.createElement('div');
+      row.className = 'pb-custom-chip';
+      row.innerHTML = `
+        <div class="pb-custom-chip-left">
+          ${buildMiniPatternHtml(cp.cells, true)}
+          <div>
+            <strong>⭐ ${escapeHtml(cp.name)}</strong>
+            <small>ต้องครบ ${cp.cells.length} ช่องตามรูป</small>
+          </div>
+        </div>
+        <button type="button" class="vocab-act-btn del" title="ลบสูตรนี้">🗑️</button>
+      `;
+      row.querySelector('.del').addEventListener('click', () => {
+        window.BingoSound.playUnstamp();
+        state.pbCustom.splice(idx, 1);
+        renderPatternBuilder();
+      });
+      dom.pbCustomList.appendChild(row);
+    });
+  }
+
+  function addCustomPatternFromDraw() {
+    const cells = [...state.pbDrawCells].sort((a, b) => a - b);
+    if (cells.length < 3) {
+      window.BingoSound.playError();
+      showToast('กรุณาแตะเลือกช่องสีทองบนกระดานอย่างน้อย 3 ช่องก่อนนะ', 'warning');
+      return;
+    }
+    if (state.pbCustom.length >= 6) {
+      window.BingoSound.playError();
+      showToast('เพิ่มสูตรวาดเองได้สูงสุด 6 แบบต่อห้องนะ', 'warning');
+      return;
+    }
+    const name = dom.inputPbName.value.trim().slice(0, 24) || `สูตรพิเศษ ${state.pbCustom.length + 1}`;
+    state.pbCustom.push({
+      id: `custom_${Date.now().toString(36)}_${state.pbCustom.length}`,
+      name,
+      cells,
+    });
+    state.pbDrawCells.clear();
+    dom.inputPbName.value = '';
+    window.BingoSound.playStamp();
+    renderPatternBuilder();
+    showToast(`เพิ่มกติกา "⭐ ${name}" แล้ว!`, 'success', 2000);
+  }
+
+  function savePatternBuilder() {
+    window.BingoSound.playPop();
+    // If user drew a pattern on the 5x5 grid but forgot to click "+ เพิ่ม", add it automatically!
+    if (state.pbDrawCells.size >= 3 && state.pbCustom.length < 6) {
+      const cells = [...state.pbDrawCells].sort((a, b) => a - b);
+      const name = dom.inputPbName.value.trim().slice(0, 24) || `สูตรพิเศษ ${state.pbCustom.length + 1}`;
+      state.pbCustom.push({ id: `custom_${Date.now().toString(36)}`, name, cells });
+      state.pbDrawCells.clear();
+    }
+
+    if (state.pbTarget === 'room') {
+      state.rsExtraPatterns = [...state.pbExtra];
+      state.rsCustomPatterns = state.pbCustom.map((c) => ({ ...c, cells: [...c.cells] }));
+    } else {
+      state.extraPatterns = [...state.pbExtra];
+      state.customPatterns = state.pbCustom.map((c) => ({ ...c, cells: [...c.cells] }));
+    }
+    updatePatternSummaries();
+    dom.modalPatternBuilder.classList.add('hidden');
+    showToast('บันทึกกติกาตำแหน่งบิงโกเรียบร้อย!', 'success', 2200);
+  }
+
+  function showRoomRulesModal(room, isUpdate = false) {
+    if (!room) return;
+    const s = room.settings || {};
+    const hostPlayer = (room.players || []).find((p) => p.isHost);
+    dom.rulesRoomSubtitle.textContent = isUpdate
+      ? `⭐ หัวหน้าห้องอัปเดตกติกาบิงโกใหม่! (ห้อง ${room.code})`
+      : `ห้อง ${room.code} • สร้างโดย ${hostPlayer?.name || 'หัวหน้าห้อง'}`;
+
+    const timerText =
+      s.turnSeconds === 0 ? '⏱️ ไม่จำกัดเวลา (รอ 30 วิเพื่อนกดแทนได้)' : `⏱️ จับเวลา ${s.turnSeconds} วิ/ตา`;
+    dom.rulesMetaChips.innerHTML = `
+      <span class="rules-meta-chip">${escapeHtml(getModeLabel(s.mode))}</span>
+      <span class="rules-meta-chip">${s.freeCenter ? '⭐ ช่องกลาง FREE เปิด' : '⬛ ช่องกลาง FREE ปิด (25 ช่อง)'}</span>
+      <span class="rules-meta-chip">${timerText}</span>
+    `;
+
+    // Build visual 5x5 gallery: Always 3 Standard patterns + Host's Extra & Custom patterns!
+    const galleryItems = [
+      { title: 'แนวนอน (แถวใดก็ได้)', cells: [5, 6, 7, 8, 9], isSpecial: false },
+      { title: 'แนวตั้ง (หลักใดก็ได้)', cells: [2, 7, 12, 17, 22], isSpecial: false },
+      { title: 'แนวทแยง (ซ้าย/ขวา)', cells: [0, 6, 12, 18, 24], isSpecial: false },
+    ];
+
+    for (const id of s.extraPatterns || []) {
+      const preset = EXTRA_PATTERN_PRESETS.find((p) => p.id === id);
+      if (preset) {
+        galleryItems.push({ title: preset.name, cells: preset.cells, isSpecial: true });
+      }
+    }
+    for (const cp of s.customPatterns || []) {
+      galleryItems.push({ title: `⭐ ${cp.name}`, cells: cp.cells, isSpecial: true });
+    }
+
+    dom.rulesPatternsGallery.innerHTML = '';
+    for (const item of galleryItems) {
+      const card = document.createElement('div');
+      card.className = `rules-pattern-card${item.isSpecial ? ' is-special' : ''}`;
+      card.innerHTML = `
+        <span class="rp-badge">${item.isSpecial ? '⭐ กติกาพิเศษ' : 'มาตรฐาน'}</span>
+        ${buildMiniPatternHtml(item.cells, item.isSpecial)}
+        <span class="rp-title">${escapeHtml(item.title)}</span>
+      `;
+      dom.rulesPatternsGallery.appendChild(card);
+    }
+
+    const extraCount = (s.extraPatterns?.length || 0) + (s.customPatterns?.length || 0);
+    const bullets = [
+      extraCount > 0
+        ? `ทำครบ <strong>3 แนวมาตรฐาน</strong> หรือ <strong>รูปแบบพิเศษสีส้ม (${extraCount} แบบ)</strong> รูปใดก็ได้ แล้วรีบกด <strong>BINGO!</strong>`
+        : `เรียงครบ <strong>5 ช่อง</strong> แนวนอน แนวตั้ง หรือแนวทแยง แล้วรีบกดปุ่ม <strong>BINGO!</strong>`,
+      s.freeCenter
+        ? `ช่องตรงกลาง <strong>★ FREE</strong> นับให้ฟรีทันที (วางตัวเลข/คำเอง 24 ช่อง ห้ามซ้ำกัน)`
+        : `ห้องนี้ปิดช่อง FREE ต้องวางตัวเลข/คำครบทั้ง <strong>25 ช่อง</strong> (ห้ามซ้ำกัน)`,
+      `ช่องที่ยังไม่ได้ถูกสุ่มออกจะกดไม่ติด (กันจิ้มผิด) และเปิดดูภาพกติกาห้องนี้ย้อนหลังได้ที่ปุ่ม <strong>📜</strong> ด้านบนเสมอ`,
+      s.turnSeconds === 0
+        ? `โหมดไม่จับเวลา: รอเจ้าของคิวกดเองก่อน <strong>30 วินาที</strong> ถ้ายังไม่กด เพื่อนคนไหนในห้องก็กด <strong>⏭️ สุ่มแทน</strong> ได้เลย`
+        : `จับเวลาคนละ <strong>${s.turnSeconds} วินาที</strong> ถ้าหมดเวลาระบบจะสุ่มให้ทันที`,
+    ];
+    dom.rulesBulletsList.innerHTML = bullets.map((b) => `<li>${b}</li>`).join('');
+
+    dom.btnRulesConfirm.innerHTML =
+      room.phase === 'setup'
+        ? '<span>✅ เข้าใจกติกาแล้ว — เริ่มจัดกระดาน!</span>'
+        : '<span>✅ เข้าใจกติกาแล้ว — กลับไปเล่นต่อ!</span>';
+    if (state.activeTour) closeTour(false);
+    dom.modalRoomRules.classList.remove('hidden');
   }
 
   // =========================================================================
@@ -1896,13 +2252,16 @@
     // Leave Room
     dom.btnHome.addEventListener('click', () => {
       if (state.room && !confirm('ต้องการออกจากห้องนี้กลับไปหน้าหลักไหม?')) return;
+      clearActiveSession();
       sendWS({ type: 'leave_room' });
       disconnectRoomWS();
       state.room = null;
       state.playerId = null;
       clearAllPlayerBubbles();
       stopCountdownLoop();
+      stopAssistWaitLoop();
       stopRouletteAnimation();
+      dom.modalRoomRules.classList.add('hidden');
       switchView('lobby');
     });
 
@@ -2003,6 +2362,42 @@
     });
     dom.btnSaveRs.addEventListener('click', saveRoomSettings);
 
+    // Host Custom Win Pattern Builder Modal
+    dom.btnLobbyPatterns.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      openPatternBuilder('lobby');
+    });
+    dom.btnRsPatterns.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      openPatternBuilder('room');
+    });
+    dom.btnClosePb.addEventListener('click', () => dom.modalPatternBuilder.classList.add('hidden'));
+    dom.modalPatternBuilder.addEventListener('click', (e) => {
+      if (e.target === dom.modalPatternBuilder) dom.modalPatternBuilder.classList.add('hidden');
+    });
+    dom.btnPbClearDraw.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      state.pbDrawCells.clear();
+      renderPatternBuilder();
+    });
+    dom.btnPbAddCustom.addEventListener('click', addCustomPatternFromDraw);
+    dom.btnPbDone.addEventListener('click', savePatternBuilder);
+
+    // Full-Screen Room Rules Modal (openable anytime via 📜 button + auto-shown to guests on join)
+    dom.btnRoomRules.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      if (state.room) showRoomRulesModal(state.room, false);
+    });
+    dom.btnCloseRules.addEventListener('click', () => dom.modalRoomRules.classList.add('hidden'));
+    dom.btnRulesConfirm.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      dom.modalRoomRules.classList.add('hidden');
+      maybeAutoStartTour(state.currentView);
+    });
+    dom.modalRoomRules.addEventListener('click', (e) => {
+      if (e.target === dom.modalRoomRules) dom.modalRoomRules.classList.add('hidden');
+    });
+
     dom.btnRefreshSheets.addEventListener('click', () => {
       window.BingoSound.playPop();
       loadCategories(true);
@@ -2031,6 +2426,8 @@
               mathShowAnswerInHistory: dom.settingMathAnswer.checked,
               showEnglishHints: dom.settingVocabHint.checked,
               customSheetId: state.customSheetId || null,
+              extraPatterns: [...state.extraPatterns],
+              customPatterns: state.customPatterns.map((c) => ({ ...c, cells: [...c.cells] })),
             },
           }),
         });
@@ -2077,6 +2474,8 @@
         saveActiveSession(data.code, data.playerId);
         syncRoomState(data.room, true);
         connectRoomWS(data.code, data.playerId);
+        // Show full-screen room rules & visual winning patterns to joining guests!
+        showRoomRulesModal(data.room, false);
       } catch (err) {
         window.BingoSound.playError();
         showToast(err.message || 'เข้าห้องไม่สำเร็จ', 'error');
@@ -2428,6 +2827,8 @@
       if (state.currentView !== viewName) return;
       if (state.activeTour) return;
       if (!dom.modalHelp.classList.contains('hidden')) return;
+      if (!dom.modalRoomRules.classList.contains('hidden')) return;
+      if (!dom.modalPatternBuilder.classList.contains('hidden')) return;
       startTour(viewName, false);
     }, 520);
   }
