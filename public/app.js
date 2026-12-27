@@ -1081,8 +1081,13 @@
         dom.turnStatusPill.innerHTML = `🎯 ตานี้ ${renderAvatarHtml(roller.avatar, roller.avatarImage, 'chip-avatar-photo')} ${escapeHtml(roller.name)} กดสุ่ม`;
         dom.btnRollNow.classList.add('hidden');
         dom.waitingRollerBanner.classList.remove('hidden');
-        dom.waitingRollerBanner.textContent = `กำลังรอ ${roller.name} กดสุ่ม... (กดติ๊กกระดานด้านล่างได้เลย)`;
-        dom.btnHostSkip.classList.toggle('hidden', !isHost);
+        const canAssistRoll = isHost || room.settings.turnSeconds === 0;
+        dom.waitingRollerBanner.textContent =
+          room.settings.turnSeconds === 0
+            ? `กำลังรอ ${roller.name} กดสุ่ม... (ถ้าไม่กด เพื่อนกดสุ่มแทนได้)`
+            : `กำลังรอ ${roller.name} กดสุ่ม... (กดติ๊กกระดานด้านล่างได้เลย)`;
+        dom.btnHostSkip.classList.toggle('hidden', !canAssistRoll);
+        dom.btnHostSkip.title = isHost ? 'หัวหน้าห้องกดสุ่มแทน' : 'กดสุ่มแทนถ้าเพื่อนไม่กด';
       }
       startCountdownLoop(room.turnDeadlineAt, room.settings.turnSeconds, false);
     } else if (room.turnState === 'revealing') {

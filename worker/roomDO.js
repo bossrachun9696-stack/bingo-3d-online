@@ -750,9 +750,16 @@ export class BingoRoomDO extends DurableObject {
 
     const isRoller = this.room.currentRollerId === player.id;
     const isHostSkip = hostOverride && this.room.hostId === player.id;
-    if (!isRoller && !isHostSkip) throw new Error('ตานี้ยังไม่ถึงคิวคุณกดสุ่มนะ');
+    const isUnlimitedAssist = hostOverride && this.room.settings.turnSeconds === 0;
+    if (!isRoller && !isHostSkip && !isUnlimitedAssist) {
+      throw new Error('ตานี้ยังไม่ถึงคิวคุณกดสุ่มนะ');
+    }
 
-    const rollerLabel = isRoller ? player.name : `${player.name} (หัวหน้าห้องสุ่มแทน)`;
+    const rollerLabel = isRoller
+      ? player.name
+      : isHostSkip
+        ? `${player.name} (หัวหน้าห้องสุ่มแทน)`
+        : `${player.name} (กดสุ่มแทน)`;
     await this.beginRollAnimation(rollerLabel);
   }
 
