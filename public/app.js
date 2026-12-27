@@ -73,6 +73,7 @@
     activeTour: null,
     playerId: null,
     room: null,
+    serverClockOffsetMs: 0,
     localBoard: new Array(25).fill(null),
     localMarked: new Set(),
     selectedCellIndex: null,
@@ -671,7 +672,7 @@
       case 'board_teased':
         if (msg.tease?.playerId) {
           window.BingoSound.playStamp();
-          setPlayerBubble(msg.tease.playerId, 'tease', msg.tease, 7500);
+          setPlayerBubble(msg.tease.playerId, 'tease', msg.tease, 4000);
         }
         break;
 
@@ -691,6 +692,9 @@
     const prevRound = state.room?.roundNumber;
     const prevMode = state.room?.settings?.mode;
     const prevFree = state.room?.settings?.freeCenter;
+    if (typeof room.serverNow === 'number') {
+      state.serverClockOffsetMs = room.serverNow - Date.now();
+    }
     state.room = room;
     dom.topRoomCode.textContent = room.code;
 
@@ -713,7 +717,13 @@
       switchView('setup');
       renderSetupView();
     } else if (room.phase === 'playing') {
-      dom.modalWinner.classList.add('hidden');
+      // Keep the private failed-BINGO check modal open until the player taps Close manually
+      const isShowingFailedCheck =
+        !dom.modalWinner.classList.contains('hidden') &&
+        Boolean(dom.modalWinner.querySelector('.winner-card')?.classList.contains('is-check-failed'));
+      if (!isShowingFailedCheck) {
+        dom.modalWinner.classList.add('hidden');
+      }
       dom.modalRoomSettings.classList.add('hidden');
       switchView('play');
       renderPlayHistory(room.history.length > state.lastDrawnTurnSeen);
@@ -1159,7 +1169,7 @@
       dom.btnHostSkip.classList.add('hidden');
       dom.waitingRollerBanner.classList.remove('hidden');
       dom.waitingRollerBanner.textContent = 'พักให้ทุกคนเช็กกระดานสักครู่ ก่อนสุ่มตาถัดไป...';
-      startCountdownLoop(room.revealEndsAt, 5, true);
+      startCountdownLoop(room.revealEndsAt, 8, true);
     } else {
       stopAssistWaitLoop();
       dom.btnRollNow.classList.add('hidden');
@@ -1173,10 +1183,11 @@
 
   function startAssistWaitLoop(turnReadyAt, rollerName) {
     stopAssistWaitLoop();
-    const readyAt = turnReadyAt || Date.now();
+    const readyAt = turnReadyAt || Date.now() + (state.serverClockOffsetMs || 0);
 
     function tick() {
-      const elapsed = Date.now() - readyAt;
+      const syncedNow = Date.now() + (state.serverClockOffsetMs || 0);
+      const elapsed = Math.max(0, syncedNow - readyAt);
       const remainMs = Math.max(0, ASSIST_WAIT_MS - elapsed);
       if (remainMs <= 0) {
         dom.waitingRollerBanner.textContent = `⏰ เกิน 30 วิแล้ว! เพื่อนคนไหนก็กดสุ่มแทน ${rollerName} ได้เลย`;
@@ -1218,7 +1229,8 @@
     state.lastTickSecond = null;
 
     function tick() {
-      const remainingMs = Math.max(0, deadlineAt - Date.now());
+      const syncedNow = Date.now() + (state.serverClockOffsetMs || 0);
+      const remainingMs = Math.max(0, deadlineAt - syncedNow);
       const remainingSec = Math.ceil(remainingMs / 1000);
       const pct = Math.max(0, Math.min(100, (remainingMs / (totalSeconds * 1000)) * 100));
       dom.turnCountdownText.textContent = isReviewPause

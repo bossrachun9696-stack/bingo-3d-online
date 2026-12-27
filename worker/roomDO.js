@@ -37,7 +37,7 @@ const EXTRA_PATTERN_PRESETS = {
 };
 
 const ROLL_SPIN_MS = 1200;
-const REVEAL_PAUSE_MS = 5000;
+const REVEAL_PAUSE_MS = 8000;
 const ROULETTE_MS_MULTI = 1800;
 const ROULETTE_MS_SOLO = 600;
 const ASSIST_WAIT_MS = 30000;
@@ -1133,19 +1133,21 @@ export class BingoRoomDO extends DurableObject {
           ? 'ยังไม่ครบตามกติกาห้องนี้ (กดดูรูปแนวชนะได้ที่ปุ่ม 📜 กติกาห้อง)'
           : 'ยังไม่ครบ 1 แถว (ต้องเรียงครบ 5 ช่อง แนวนอน แนวตั้ง หรือแนวทแยง)';
 
-      this.broadcastRaw({
-        type: 'bingo_check_failed',
-        attempt: {
-          playerId: player.id,
-          name: player.name,
-          avatar: player.avatar,
-          avatarImage: player.avatarImage || null,
-          message: reason,
-          board: boardLabels,
-          markedIndices: [...markedSet],
-          turnsPlayed: this.room.history.length,
-        },
-      });
+      ws.send(
+        JSON.stringify({
+          type: 'bingo_check_failed',
+          attempt: {
+            playerId: player.id,
+            name: player.name,
+            avatar: player.avatar,
+            avatarImage: player.avatarImage || null,
+            message: reason,
+            board: boardLabels,
+            markedIndices: [...markedSet],
+            turnsPlayed: this.room.history.length,
+          },
+        })
+      );
       return;
     }
 
@@ -1328,6 +1330,7 @@ export class BingoRoomDO extends DurableObject {
       turnReadyAt: this.room.turnReadyAt || null,
       turnDeadlineAt: this.room.turnDeadlineAt,
       revealEndsAt: this.room.revealEndsAt,
+      serverNow: Date.now(),
       winner: this.room.winner,
       players: this.getConnectedPlayers().map((p) => ({
         id: p.id,
