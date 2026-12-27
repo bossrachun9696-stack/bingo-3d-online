@@ -962,7 +962,12 @@ export class BingoRoomDO extends DurableObject {
     if (this.room.hostId !== player.id) throw new Error('เฉพาะหัวหน้าห้องเท่านั้นที่เริ่มรอบใหม่ได้');
 
     await this.ctx.storage.deleteAlarm();
-    this.room.pool = await this.buildPool(this.room.settings.mode, this.room.settings.customSheetId);
+    // Preserve current 75-item pool so players' existing boards remain 100% valid across rounds
+    if (!Array.isArray(this.room.pool) || this.room.pool.length < 25) {
+      this.room.pool = await this.buildPool(this.room.settings.mode, this.room.settings.customSheetId);
+    }
+    const poolMap = this.getPoolMap();
+
     this.room.phase = 'setup';
     this.room.drawDeck = [];
     this.room.drawnIds = [];
@@ -979,7 +984,17 @@ export class BingoRoomDO extends DurableObject {
     this.room.roundNumber += 1;
 
     for (const p of Object.values(this.room.players)) {
-      p.board = createEmptyBoard(this.room.settings.freeCenter);
+      if (Array.isArray(p.board) && p.board.length === 25) {
+        const seen = new Set();
+        p.board = p.board.map((cell, idx) => {
+          if (this.room.settings.freeCenter && idx === 12) return 'FREE';
+          if (!cell || cell === 'FREE' || !poolMap.has(cell) || seen.has(cell)) return null;
+          seen.add(cell);
+          return cell;
+        });
+      } else {
+        p.board = createEmptyBoard(this.room.settings.freeCenter);
+      }
       p.markedIndices = this.room.settings.freeCenter ? [12] : [];
       p.ready = false;
     }
@@ -988,7 +1003,7 @@ export class BingoRoomDO extends DurableObject {
     this.broadcastRoomState({
       type: 'toast',
       level: 'success',
-      message: `เริ่มรอบที่ ${this.room.roundNumber} แล้ว! เพื่อนอยู่ครบทุกคน (หัวหน้าห้องเปลี่ยนโหมดได้จากปุ่มตั้งค่า)`,
+      message: `เริ่มรอบที่ ${this.room.roundNumber} แล้ว! คงแผงเดิมไว้ให้ทุกคน กด "พร้อมแล้ว!" เล่นต่อ หรือกดสุ่ม/แก้แผงใหม่ได้เลย`,
     });
   }
 

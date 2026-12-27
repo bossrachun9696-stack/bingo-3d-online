@@ -787,8 +787,9 @@ class BingoGameManager {
     }
 
     this.clearRoomTimers(room);
-    // Refresh a fresh 75-item pool (pulls latest words from Google Sheets for vocab modes!)
-    room.pool = await this.buildPoolForMode(room.settings.mode, room.settings.customSheetId);
+    if (!Array.isArray(room.pool) || room.pool.length < 25) {
+      room.pool = await this.buildPoolForMode(room.settings.mode, room.settings.customSheetId);
+    }
     room.poolMap = new Map(room.pool.map((item) => [item.id, item]));
     room.phase = 'setup';
     room.drawDeck = [];
@@ -804,7 +805,17 @@ class BingoGameManager {
     room.updatedAt = Date.now();
 
     for (const p of room.players.values()) {
-      p.board = this.createEmptyBoard(room.settings.freeCenter);
+      if (Array.isArray(p.board) && p.board.length === 25) {
+        const seen = new Set();
+        p.board = p.board.map((cell, idx) => {
+          if (room.settings.freeCenter && idx === 12) return 'FREE';
+          if (!cell || cell === 'FREE' || !room.poolMap.has(cell) || seen.has(cell)) return null;
+          seen.add(cell);
+          return cell;
+        });
+      } else {
+        p.board = this.createEmptyBoard(room.settings.freeCenter);
+      }
       p.markedIndices = room.settings.freeCenter ? [12] : [];
       p.ready = false;
     }
@@ -812,7 +823,7 @@ class BingoGameManager {
     this.broadcastRoomState(room, {
       type: 'toast',
       level: 'success',
-      message: `เริ่มรอบที่ ${room.roundNumber} แล้ว! สุ่มชุด 75 ตัวใหม่เรียบร้อย`,
+      message: `เริ่มรอบที่ ${room.roundNumber} แล้ว! คงแผงเดิมไว้ให้ทุกคน กด "พร้อมแล้ว!" เล่นต่อ หรือกดสุ่ม/แก้แผงใหม่ได้เลย`,
     });
   }
 
