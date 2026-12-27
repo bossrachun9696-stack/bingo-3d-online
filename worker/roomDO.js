@@ -41,6 +41,7 @@ const REVEAL_PAUSE_MS = 5000;
 const ROULETTE_MS_MULTI = 1800;
 const ROULETTE_MS_SOLO = 600;
 const ASSIST_WAIT_MS = 30000;
+const HOST_GRACE_MS = 30000;
 
 function shuffle(arr) {
   const copy = [...arr];
@@ -373,6 +374,8 @@ export class BingoRoomDO extends DurableObject {
     this.room = {
       code,
       hostId: playerId,
+      creatorId: playerId,
+      hostDisconnectedAt: null,
       phase: 'setup',
       settings: cleanSettings,
       pool,
@@ -384,6 +387,7 @@ export class BingoRoomDO extends DurableObject {
       turnBag: [],
       turnState: 'idle', // 'idle' | 'selecting' | 'waiting_roll' | 'rolling' | 'revealing'
       currentRollerId: null,
+      turnReadyAt: null,
       turnDeadlineAt: null,
       revealEndsAt: null,
       pendingRollByName: null,
@@ -434,6 +438,54 @@ export class BingoRoomDO extends DurableObject {
     return { code: this.room.code, playerId, room: this.serializeRoom(playerId) };
   }
 
+  reclaimHostIfEligible(playerId) {
+    if (!this.room) return false;
+    if (this.room.hostId === playerId) {
+      this.room.hostDisconnectedAt = null;
+      if (this.room.pendingAlarmAction === 'transfer_host_grace') {
+        this.room.pendingAlarmAction = null;
+      }
+      return false;
+    }
+    const currentHost = this.room.players[this.room.hostId];
+    const isOriginalCreator = Boolean(this.room.creatorId && this.room.creatorId === playerId);
+    const hostGonePastGrace =
+      !currentHost ||
+      (!currentHost.connected &&
+        (!this.room.hostDisconnectedAt || Date.now() - this.room.hostDisconnectedAt >= HOST_GRACE_MS));
+
+    if (isOriginalCreator || hostGonePastGrace) {
+      this.room.hostId = playerId;
+      this.room.hostDisconnectedAt = null;
+      if (this.room.pendingAlarmAction === 'transfer_host_grace') {
+        this.room.pendingAlarmAction = null;
+      }
+      return isOriginalCreator;
+    }
+    return false;
+  }
+
+  checkHostGraceTimeout() {
+    if (!this.room || !this.room.hostDisconnectedAt) return false;
+    const currentHost = this.room.players[this.room.hostId];
+    if (currentHost?.connected) {
+      this.room.hostDisconnectedAt = null;
+      return false;
+    }
+    if (Date.now() - this.room.hostDisconnectedAt < HOST_GRACE_MS) return false;
+    const connected = this.getConnectedPlayers();
+    if (connected.length === 0) return false;
+    this.room.hostId = connected[0].id;
+    this.room.hostDisconnectedAt = null;
+    this.saveRoom();
+    this.broadcastRoomState({
+      type: 'toast',
+      level: 'info',
+      message: `👑 โอนสิทธิ์หัวหน้าห้องชั่วคราวให้ ${connected[0].name} แล้ว`,
+    });
+    return true;
+  }
+
   async resumePlayer(playerId) {
     if (!this.room || !playerId || !this.room.players[playerId]) {
       throw new Error('ไม่พบข้อมูลห้องหรือผู้เล่นเดิมแล้ว');
@@ -443,9 +495,7 @@ export class BingoRoomDO extends DurableObject {
     const prevConnectedCount = this.getConnectedPlayers().length;
     player.connected = true;
 
-    if (prevConnectedCount === 0 || !this.room.players[this.room.hostId]?.connected) {
-      this.room.hostId = player.id;
-    }
+    const reclaimedCreator = this.reclaimHostIfEligible(player.id);
 
     // If everyone had disconnected mid-game and someone rejoins, revive turn loop cleanly
     if (
@@ -463,7 +513,9 @@ export class BingoRoomDO extends DurableObject {
       this.broadcastRoomState({
         type: 'toast',
         level: 'info',
-        message: `🔄 ${player.name} กลับเข้าห้องมาแล้ว!`,
+        message: reclaimedCreator
+          ? `👑 ${player.name} (เจ้าของห้อง) กลับเข้าห้องมาแล้ว!`
+          : `🔄 ${player.name} กลับเข้าห้องมาแล้ว!`,
       });
     }
     return { code: this.room.code, playerId, room: this.serializeRoom(playerId) };
@@ -485,10 +537,19 @@ export class BingoRoomDO extends DurableObject {
     server.serializeAttachment({ playerId });
 
     this.room.players[playerId].connected = true;
+    const reclaimedCreator = this.reclaimHostIfEligible(playerId);
     this.saveRoom();
 
     server.send(JSON.stringify({ type: 'room_state', room: this.serializeRoom(playerId) }));
-    this.broadcastRoomState();
+    this.broadcastRoomState(
+      reclaimedCreator
+        ? {
+            type: 'toast',
+            level: 'info',
+            message: `👑 ${this.room.players[playerId].name} (เจ้าของห้อง) กลับเข้าห้องมาแล้ว!`,
+          }
+        : null
+    );
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -498,6 +559,8 @@ export class BingoRoomDO extends DurableObject {
     const playerId = attachment.playerId;
     const player = this.room.players[playerId];
     if (!player) return;
+
+    this.checkHostGraceTimeout();
 
     let msg;
     try {
@@ -536,7 +599,7 @@ export class BingoRoomDO extends DurableObject {
           await this.handleNewRound(player);
           break;
         case 'leave_room':
-          await this.handleDisconnect(playerId);
+          await this.handleDisconnect(playerId, true);
           ws.close(1000, 'Left room');
           break;
         default:
@@ -549,18 +612,26 @@ export class BingoRoomDO extends DurableObject {
 
   async webSocketClose(ws) {
     const attachment = ws.deserializeAttachment() || {};
-    if (attachment.playerId) await this.handleDisconnect(attachment.playerId);
+    if (attachment.playerId) await this.handleDisconnect(attachment.playerId, false);
   }
 
   async webSocketError(ws) {
     const attachment = ws.deserializeAttachment() || {};
-    if (attachment.playerId) await this.handleDisconnect(attachment.playerId);
+    if (attachment.playerId) await this.handleDisconnect(attachment.playerId, false);
   }
 
   async alarm() {
-    if (!this.room || this.room.phase !== 'playing') return;
+    if (!this.room) return;
     const action = this.room.pendingAlarmAction;
     this.room.pendingAlarmAction = null;
+
+    if (action === 'transfer_host_grace') {
+      this.checkHostGraceTimeout();
+      return;
+    }
+
+    this.checkHostGraceTimeout();
+    if (this.room.phase !== 'playing') return;
 
     if (action === 'select_next_roller') {
       await this.startTurnSelection();
@@ -1152,26 +1223,51 @@ export class BingoRoomDO extends DurableObject {
     });
   }
 
-  async handleDisconnect(playerId) {
+  async handleDisconnect(playerId, isIntentionalLeave = false) {
     if (!this.room || !this.room.players[playerId]) return;
-    const otherSockets = this.ctx.getWebSockets().filter((s) => {
-      const att = s.deserializeAttachment() || {};
-      return att.playerId === playerId && s.readyState === 1;
-    });
-    if (otherSockets.length > 0) return;
+    if (!isIntentionalLeave) {
+      const otherSockets = this.ctx.getWebSockets().filter((s) => {
+        const att = s.deserializeAttachment() || {};
+        return att.playerId === playerId && s.readyState === 1;
+      });
+      if (otherSockets.length > 0) return;
+    }
 
     const player = this.room.players[playerId];
+    const wasConnected = player.connected;
     player.connected = false;
-    const connected = this.getConnectedPlayers();
+    if (isIntentionalLeave && this.room.creatorId === playerId) {
+      this.room.creatorId = null;
+    }
 
+    const connected = this.getConnectedPlayers();
     if (connected.length === 0) {
+      if (this.room.hostId === playerId && !isIntentionalLeave) {
+        this.room.hostDisconnectedAt = Date.now();
+      }
       await this.ctx.storage.deleteAlarm();
       this.saveRoom();
       return;
     }
 
     if (this.room.hostId === playerId) {
-      this.room.hostId = connected[0].id;
+      if (isIntentionalLeave) {
+        this.room.hostId = connected[0].id;
+        this.room.hostDisconnectedAt = null;
+      } else {
+        // Keep host crown during 30s grace window (e.g. switching to LINE to share invite link!)
+        if (!this.room.hostDisconnectedAt) {
+          this.room.hostDisconnectedAt = Date.now();
+        }
+        const hasActiveGameAlarm =
+          this.room.phase === 'playing' &&
+          this.room.pendingAlarmAction &&
+          this.room.pendingAlarmAction !== 'transfer_host_grace';
+        if (!hasActiveGameAlarm) {
+          this.room.pendingAlarmAction = 'transfer_host_grace';
+          await this.ctx.storage.setAlarm(Date.now() + HOST_GRACE_MS);
+        }
+      }
     }
 
     if (
@@ -1184,11 +1280,17 @@ export class BingoRoomDO extends DurableObject {
     }
 
     this.saveRoom();
-    this.broadcastRoomState({
-      type: 'toast',
-      level: 'info',
-      message: `${player.name} ออกจากห้องแล้ว`,
-    });
+    if (wasConnected || isIntentionalLeave) {
+      this.broadcastRoomState(
+        isIntentionalLeave
+          ? {
+              type: 'toast',
+              level: 'info',
+              message: `${player.name} ออกจากห้องแล้ว`,
+            }
+          : null
+      );
+    }
   }
 
   serializeHistoryEntry(entry) {
