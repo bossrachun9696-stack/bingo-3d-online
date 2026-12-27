@@ -150,6 +150,17 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  const resumeMatch = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]{3,8})\/resume$/);
+  if (resumeMatch && req.method === 'GET') {
+    try {
+      const playerId = urlObj.searchParams.get('playerId') || '';
+      const result = gameManager.resumeRoomHttp(resumeMatch[1].toUpperCase(), playerId);
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 404, { error: err.message });
+    }
+  }
+
   serveStatic(req, res, pathname);
 });
 

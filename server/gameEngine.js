@@ -240,6 +240,26 @@ class BingoGameManager {
     return { code: room.code, playerId, room: this.serializeRoom(room, playerId) };
   }
 
+  resumeRoomHttp(code, playerId) {
+    const room = this.rooms.get(code);
+    if (!room) throw new Error('ไม่พบห้องเดิมแล้ว');
+    const player = room.players.get(playerId);
+    if (!player) throw new Error('ไม่พบข้อมูลผู้เล่นเดิมในห้อง');
+    const wasDisconnected = !player.connected;
+    player.connected = true;
+    if (!room.players.get(room.hostId)?.connected) {
+      room.hostId = player.id;
+    }
+    if (wasDisconnected) {
+      this.broadcastRoomState(room, {
+        type: 'toast',
+        level: 'info',
+        message: `🔄 ${player.name} กลับเข้าห้องมาแล้ว!`,
+      });
+    }
+    return { code: room.code, playerId, room: this.serializeRoom(room, playerId) };
+  }
+
   attachSocket(ws, code, playerId) {
     const room = this.rooms.get(code);
     if (!room) throw new Error(`ไม่พบห้องรหัส "${code}"`);

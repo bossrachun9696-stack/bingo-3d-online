@@ -151,6 +151,20 @@ export default {
       }
     }
 
+    // Resume an existing player session after refresh / app reopen
+    const resumeMatch = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]{3,8})\/resume$/);
+    if (resumeMatch && request.method === 'GET') {
+      try {
+        const code = resumeMatch[1].toUpperCase();
+        const playerId = url.searchParams.get('playerId') || '';
+        const stub = env.BINGO_ROOM.getByName(code);
+        const result = await stub.resumePlayer(playerId);
+        return jsonResponse(result, 200);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'ไม่พบเซสชันเดิม' }, 404);
+      }
+    }
+
     // WebSocket upgrade routed directly to the room's Durable Object
     const wsMatch = pathname.match(/^\/ws\/([A-Za-z0-9]{3,8})$/);
     if (wsMatch) {

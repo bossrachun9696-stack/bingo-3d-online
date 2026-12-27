@@ -2033,6 +2033,7 @@
         if (!res.ok) throw new Error(data.error || 'สร้างห้องไม่สำเร็จ');
         state.playerId = data.playerId;
         state.lastDrawnTurnSeen = 0;
+        saveActiveSession(data.code, data.playerId);
         syncRoomState(data.room, true);
         connectRoomWS(data.code, data.playerId);
       } catch (err) {
@@ -2068,6 +2069,7 @@
         if (!res.ok) throw new Error(data.error || 'ไม่พบห้องรหัสนี้');
         state.playerId = data.playerId;
         state.lastDrawnTurnSeen = 0;
+        saveActiveSession(data.code, data.playerId);
         syncRoomState(data.room, true);
         connectRoomWS(data.code, data.playerId);
       } catch (err) {
@@ -2538,9 +2540,96 @@
   }
 
   // =========================================================================
+  // AUTO-REJOIN SESSION PERSISTENCE (RECOVER BOARD & MARKS AFTER REFRESH)
+  // =========================================================================
+  const SESSION_STORAGE_KEY = 'bingo3d_active_session';
+  const SESSION_MAX_AGE_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+  function saveActiveSession(code, playerId) {
+    if (!code || !playerId) return;
+    try {
+      localStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify({ code: String(code).toUpperCase(), playerId, savedAt: Date.now() })
+      );
+    } catch {
+      // Ignore storage quota error
+    }
+  }
+
+  function clearActiveSession() {
+    try {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  function loadActiveSession() {
+    try {
+      const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed?.code || !parsed?.playerId) return null;
+      if (parsed.savedAt && Date.now() - parsed.savedAt > SESSION_MAX_AGE_MS) {
+        clearActiveSession();
+        return null;
+      }
+      return parsed;
+    } catch {
+      clearActiveSession();
+      return null;
+    }
+  }
+
+  async function tryResumeSavedSession(inviteCode) {
+    const saved = loadActiveSession();
+    if (!saved) return false;
+
+    // If opened via an invite link to a DIFFERENT room, respect the new invite link
+    if (inviteCode && inviteCode.toUpperCase() !== saved.code) {
+      return false;
+    }
+
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(saved.code)}/resume?playerId=${encodeURIComponent(saved.playerId)}`
+      );
+      if (!res.ok) {
+        clearActiveSession();
+        return false;
+      }
+      const data = await res.json();
+      if (!data?.room || !data?.playerId) {
+        clearActiveSession();
+        return false;
+      }
+
+      state.playerId = data.playerId;
+      state.lastDrawnTurnSeen = data.room.history?.length || 0;
+      saveActiveSession(data.code, data.playerId);
+      syncRoomState(data.room, true);
+      connectRoomWS(data.code, data.playerId);
+      showToast(`🔄 กลับเข้าห้อง ${data.code} พร้อมแผงเดิมเรียบร้อย!`, 'success', 3200);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Reconnect WebSocket immediately when returning from another mobile app
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !state.intentionalClose && state.room && state.playerId) {
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+        connectRoomWS(state.room.code, state.playerId);
+      }
+    }
+  });
+
+  // =========================================================================
   // BOOTSTRAP
   // =========================================================================
-  function init() {
+  async function init() {
     applyTheme(state.theme);
     updateSoundUI();
 
@@ -2563,9 +2652,13 @@
     }
 
     initEvents();
-    loadCategories(false).finally(() => {
-      maybeAutoStartTour('lobby');
-    });
+    const catsPromise = loadCategories(false);
+    const resumed = await tryResumeSavedSession(inviteCode);
+    if (!resumed) {
+      catsPromise.finally(() => {
+        if (state.currentView === 'lobby') maybeAutoStartTour('lobby');
+      });
+    }
   }
 
   init();

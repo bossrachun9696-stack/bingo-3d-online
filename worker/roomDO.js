@@ -369,6 +369,41 @@ export class BingoRoomDO extends DurableObject {
     return { code: this.room.code, playerId, room: this.serializeRoom(playerId) };
   }
 
+  async resumePlayer(playerId) {
+    if (!this.room || !playerId || !this.room.players[playerId]) {
+      throw new Error('ไม่พบข้อมูลห้องหรือผู้เล่นเดิมแล้ว');
+    }
+    const player = this.room.players[playerId];
+    const wasDisconnected = !player.connected;
+    const prevConnectedCount = this.getConnectedPlayers().length;
+    player.connected = true;
+
+    if (prevConnectedCount === 0 || !this.room.players[this.room.hostId]?.connected) {
+      this.room.hostId = player.id;
+    }
+
+    // If everyone had disconnected mid-game and someone rejoins, revive turn loop cleanly
+    if (
+      prevConnectedCount === 0 &&
+      this.room.phase === 'playing' &&
+      this.room.drawDeck.length > 0 &&
+      this.room.turnState !== 'waiting_roll'
+    ) {
+      this.room.pendingAlarmAction = 'select_next_roller';
+      await this.ctx.storage.setAlarm(Date.now() + 1000);
+    }
+
+    this.saveRoom();
+    if (wasDisconnected) {
+      this.broadcastRoomState({
+        type: 'toast',
+        level: 'info',
+        message: `🔄 ${player.name} กลับเข้าห้องมาแล้ว!`,
+      });
+    }
+    return { code: this.room.code, playerId, room: this.serializeRoom(playerId) };
+  }
+
   async fetch(request) {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected WebSocket upgrade', { status: 426 });
