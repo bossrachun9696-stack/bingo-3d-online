@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600;700;800;900&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=6" />
+  <link rel="stylesheet" href="/styles.css?v=7" />
 </head>
 <body data-theme="neon">
   <!-- Decorative floating 3D bingo balls in background -->
@@ -54,6 +54,9 @@
       </div>
 
       <div class="top-bar-right">
+        <button id="btn-open-help" class="icon-btn help-icon-btn" title="วิธีเล่น" aria-label="วิธีเล่น">
+          <span>❓</span>
+        </button>
         <button id="btn-open-theme" class="theme-chip-btn" title="ตั้งค่าธีม 3D">
           <span class="theme-chip-icon">🎨</span>
           <span id="theme-chip-label">ธีม: Neon 3D</span>
@@ -93,7 +96,7 @@
 
       <!-- Player Profile + Create/Join Tabs -->
       <section class="panel-3d profile-panel">
-        <div class="profile-row">
+        <div id="lobby-profile-row" class="profile-row">
           <button id="btn-cycle-avatar" class="avatar-picker-btn" title="แตะเพื่อใส่รูปโปรไฟล์หรือเลือกอวตาร">
             <span id="lobby-avatar" class="avatar-inner">👦</span>
             <span class="avatar-edit-dot">📷</span>
@@ -104,7 +107,7 @@
           </div>
         </div>
 
-        <div class="tab-switch-3d" role="tablist">
+        <div id="lobby-tab-switch" class="tab-switch-3d" role="tablist">
           <button id="tab-create" class="tab-btn active" role="tab" aria-selected="true">✨ สร้างห้อง</button>
           <button id="tab-join" class="tab-btn" role="tab" aria-selected="false">🚪 เข้าห้องเพื่อน</button>
         </div>
@@ -668,7 +671,119 @@
     </div>
   </div>
 
+  <!-- ===================================================== -->
+  <!-- MODAL: HOW TO PLAY GUIDE (PERSISTENT HELP — TYPE 1)   -->
+  <!-- ===================================================== -->
+  <div id="modal-help" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-help-title">
+    <div class="modal-card help-modal-card panel-3d">
+      <div class="modal-header">
+        <h3 id="modal-help-title">❓ วิธีเล่น BINGO 3D ง่ายๆ ใน 4 ขั้นตอน</h3>
+        <button id="btn-close-help" class="icon-btn-sm" aria-label="ปิด">✕</button>
+      </div>
+
+      <div class="help-steps-list">
+        <div class="help-step-card">
+          <span class="hs-num">1</span>
+          <div class="hs-body">
+            <strong>🏠 ตั้งชื่อ & เข้าห้องกับเพื่อน</strong>
+            <p>แตะวงกลมใส่รูปโปรไฟล์ พิมพ์ชื่อเล่น แล้วกด <b>สร้างห้อง</b> ส่งรหัส 4 ตัวให้เพื่อน หรือใส่รหัสเพื่อเข้าห้องเพื่อน</p>
+          </div>
+        </div>
+
+        <div class="help-step-card">
+          <span class="hs-num">2</span>
+          <div class="hs-body">
+            <strong>📋 วางตัวเลข/คำลงกระดาน 5×5</strong>
+            <p>แตะวางลงทีละช่องเอง (ห้ามซ้ำกัน) หรือกด <b>⚡ สุ่มลงทุกช่องเลย!</b> ให้เต็มในคลิกเดียว แล้วกด <b>พร้อมแล้ว!</b></p>
+          </div>
+        </div>
+
+        <div class="help-step-card">
+          <span class="hs-num">3</span>
+          <div class="hs-body">
+            <strong>🎲 ลุ้นคิวสุ่ม & จิ้มช่องที่ออก</strong>
+            <p>ระบบจะสุ่มเพื่อนในห้องสลับกันกดสุ่ม (คนถึงคิวมีมงกุฎ 👑) ช่องไหนออกแล้วให้แตะจิ้มติดดาว ⭐ — แตะ <b>รูปตัวเองซ้ายล่าง</b> เพื่อแชตหรือโชว์แผงจิ๋วยั่วเพื่อนได้!</p>
+          </div>
+        </div>
+
+        <div class="help-step-card">
+          <span class="hs-num">4</span>
+          <div class="hs-body">
+            <strong>🏆 เรียงครบ 5 ช่อง รีบกด BINGO!</strong>
+            <p>เรียงครบ 1 แถว (แนวนอน / แนวตั้ง / แนวทแยง — ช่อง ★ FREE ตรงกลางนับฟรี!) แล้วรีบกดปุ่ม <b>BINGO!</b> ให้เพื่อนทั้งห้องเช็กพร้อมกัน</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mini Visual 3 Winning Patterns -->
+      <div class="help-patterns-row" aria-label="ตัวอย่างแนวชนะ 3 แบบ">
+        <div class="hp-item">
+          <div class="hp-grid">
+            <i></i><i></i><i></i><i></i><i></i>
+            <i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
+            <i></i><i></i><i></i><i></i><i></i>
+            <i></i><i></i><i></i><i></i><i></i>
+            <i></i><i></i><i></i><i></i><i></i>
+          </div>
+          <span>แนวนอน</span>
+        </div>
+        <div class="hp-item">
+          <div class="hp-grid">
+            <i></i><i></i><i class="on"></i><i></i><i></i>
+            <i></i><i></i><i class="on"></i><i></i><i></i>
+            <i></i><i></i><i class="on"></i><i></i><i></i>
+            <i></i><i></i><i class="on"></i><i></i><i></i>
+            <i></i><i></i><i class="on"></i><i></i><i></i>
+          </div>
+          <span>แนวตั้ง</span>
+        </div>
+        <div class="hp-item">
+          <div class="hp-grid">
+            <i class="on"></i><i></i><i></i><i></i><i></i>
+            <i></i><i class="on"></i><i></i><i></i><i></i>
+            <i></i><i></i><i class="on"></i><i></i><i></i>
+            <i></i><i></i><i></i><i class="on"></i><i></i>
+            <i></i><i></i><i></i><i></i><i class="on"></i>
+          </div>
+          <span>แนวทแยง</span>
+        </div>
+      </div>
+
+      <!-- Quick 4 Modes Strip -->
+      <div class="help-modes-strip">
+        <span>🎱 <b>1–75</b> คลาสสิก</span>
+        <span>🧮 <b>คิดเลข</b> หาคำตอบ</span>
+        <span>📖 <b>ไทย</b> คำศัพท์</span>
+        <span>🔤 <b>English</b> คำศัพท์</span>
+      </div>
+
+      <div class="help-footer-actions">
+        <button id="btn-replay-tour" type="button" class="btn-3d btn-teal">🎯 ดูไกด์ชี้ทีละจุดของหน้านี้</button>
+        <button id="btn-help-ok" type="button" class="btn-3d btn-amber">เข้าใจแล้ว ลุยเลย!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================== -->
+  <!-- LIGHTWEIGHT SPOTLIGHT COACH-MARK TOUR (TYPE 2)        -->
+  <!-- ===================================================== -->
+  <div id="tour-layer" class="tour-layer hidden" aria-live="polite">
+    <div id="tour-highlight" class="tour-highlight"></div>
+    <div id="tour-tooltip" class="tour-tooltip" role="dialog" aria-label="แนะนำการใช้งาน">
+      <div id="tour-arrow" class="tour-arrow"></div>
+      <div class="tour-head-row">
+        <span id="tour-step-badge" class="tour-step-badge">1 / 4</span>
+        <button id="btn-tour-skip" type="button" class="tour-skip-btn">ข้าม</button>
+      </div>
+      <div id="tour-title" class="tour-title">ชื่อผู้เล่น & รูปโปรไฟล์</div>
+      <p id="tour-desc" class="tour-desc">แตะวงกลมเพื่อใส่รูปโปรไฟล์ แล้วพิมพ์ชื่อเล่นของคุณตรงนี้</p>
+      <div class="tour-actions">
+        <button id="btn-tour-next" type="button" class="tour-next-btn">ถัดไป →</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/sound.js"></script>
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=7"></script>
 </body>
 </html>

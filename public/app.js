@@ -33,18 +33,20 @@
     categories: null,
 
     // Lobby create settings
-    selectedMode: 'math',
+    selectedMode: 'numbers',
     turnMode: 'fair',
     turnSeconds: 0,
     mathDifficulty: 'all',
 
     // In-room Host settings draft
-    rsMode: 'math',
+    rsMode: 'numbers',
     rsTurnMode: 'fair',
     rsTurnSeconds: 0,
     rsMathDiff: 'all',
 
     // Active room state
+    currentView: 'lobby',
+    activeTour: null,
     playerId: null,
     room: null,
     localBoard: new Array(25).fill(null),
@@ -80,6 +82,7 @@
     topRoomPill: $('top-room-pill'),
     topRoomCode: $('top-room-code'),
     btnCopyTop: $('btn-copy-top'),
+    btnOpenHelp: $('btn-open-help'),
     btnOpenTheme: $('btn-open-theme'),
     themeChipLabel: $('theme-chip-label'),
     btnSound: $('btn-sound'),
@@ -217,6 +220,21 @@
     vocabTotalPill: $('vocab-total-pill'),
     vocabList: $('vocab-list'),
 
+    modalHelp: $('modal-help'),
+    btnCloseHelp: $('btn-close-help'),
+    btnHelpOk: $('btn-help-ok'),
+    btnReplayTour: $('btn-replay-tour'),
+
+    tourLayer: $('tour-layer'),
+    tourHighlight: $('tour-highlight'),
+    tourTooltip: $('tour-tooltip'),
+    tourArrow: $('tour-arrow'),
+    tourStepBadge: $('tour-step-badge'),
+    tourTitle: $('tour-title'),
+    tourDesc: $('tour-desc'),
+    btnTourSkip: $('btn-tour-skip'),
+    btnTourNext: $('btn-tour-next'),
+
     toastContainer: $('toast-container'),
   };
 
@@ -250,12 +268,18 @@
   }
 
   function switchView(viewName) {
+    const changed = state.currentView !== viewName;
+    state.currentView = viewName;
     dom.viewLobby.classList.toggle('active', viewName === 'lobby');
     dom.viewSetup.classList.toggle('active', viewName === 'setup');
     dom.viewPlay.classList.toggle('active', viewName === 'play');
     const inRoom = viewName !== 'lobby';
     dom.btnHome.classList.toggle('hidden', !inRoom);
     dom.topRoomPill.classList.toggle('hidden', !inRoom);
+    if (changed) {
+      if (state.activeTour) closeTour(false);
+      maybeAutoStartTour(viewName);
+    }
   }
 
   function getModeLabel(mode) {
@@ -2246,6 +2270,271 @@
         if (e.target === modalInstall) modalInstall.classList.add('hidden');
       });
     }
+
+    // Persistent How-to-Play Guide Modal (Type 1)
+    dom.btnOpenHelp.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      if (state.activeTour) closeTour(false);
+      dom.modalHelp.classList.remove('hidden');
+    });
+    dom.btnCloseHelp.addEventListener('click', () => dom.modalHelp.classList.add('hidden'));
+    dom.btnHelpOk.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      dom.modalHelp.classList.add('hidden');
+    });
+    dom.modalHelp.addEventListener('click', (e) => {
+      if (e.target === dom.modalHelp) dom.modalHelp.classList.add('hidden');
+    });
+    dom.btnReplayTour.addEventListener('click', () => {
+      window.BingoSound.playPop();
+      dom.modalHelp.classList.add('hidden');
+      startTour(state.currentView || 'lobby', true);
+    });
+
+    // Spotlight Coach-Mark Tour Controls (Type 2)
+    dom.btnTourNext.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.BingoSound.playPop();
+      advanceTourStep();
+    });
+    dom.btnTourSkip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.BingoSound.playPop();
+      closeTour(true);
+    });
+    dom.tourLayer.addEventListener('click', (e) => {
+      if (e.target === dom.tourLayer) closeTour(true);
+    });
+    window.addEventListener('resize', () => {
+      if (state.activeTour) positionCurrentTourStep(false);
+    });
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (state.activeTour) positionCurrentTourStep(false);
+      },
+      { passive: true }
+    );
+  }
+
+  // =========================================================================
+  // INTERACTIVE SPOTLIGHT COACH-MARK TOUR (FIRST-TIME PER SCREEN, ESSENTIAL ONLY)
+  // =========================================================================
+  function getTourStorageKey(viewName) {
+    return `bingo3d_tour_${viewName}_v1`;
+  }
+
+  function isElementVisible(el) {
+    if (!el) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function getTourStepsForView(viewName) {
+    if (viewName === 'lobby') {
+      const isJoinTab = !dom.panelJoinBox.classList.contains('hidden');
+      const steps = [
+        {
+          selector: '#lobby-profile-row',
+          title: '👤 ใส่ชื่อ & รูปโปรไฟล์',
+          desc: 'แตะวงกลมเพื่อใส่รูปโปรไฟล์ตัวเอง (หรือเลือกอีโมจิ) แล้วพิมพ์ชื่อเล่นของคุณตรงนี้',
+        },
+        {
+          selector: '#lobby-tab-switch',
+          title: '🏠 สร้างห้อง / เข้าห้องเพื่อน',
+          desc: 'เลือก "สร้างห้อง" เพื่อเปิดห้องชวนเพื่อน หรือ "เข้าห้องเพื่อน" เพื่อกรอกรหัส 4 ตัว',
+        },
+      ];
+      if (!isJoinTab) {
+        steps.push({
+          selector: '#mode-grid',
+          title: '🎱 เลือกโหมดที่อยากเล่น',
+          desc: 'ค่าเริ่มต้นคือ ตัวเลข 1–75 แบบคลาสสิก หรือแตะสลับเป็นคิดเลข / คำศัพท์ไทย-อังกฤษได้',
+        });
+        steps.push({
+          selector: '#btn-create-room',
+          title: '🚀 กดสร้างห้องได้เลย!',
+          desc: 'กดปุ่มนี้เพื่อเปิดห้อง แล้วนำรหัสห้อง 4 ตัวไปแชร์ให้เพื่อนเข้ามาเล่นด้วยกัน',
+        });
+      } else {
+        steps.push({
+          selector: '#btn-join-room',
+          title: '🚪 กดเข้าห้องเพื่อนได้เลย!',
+          desc: 'ตรวจดูรหัสห้อง 4 ตัว แล้วกดปุ่มนี้เพื่อเข้าไปจัดกระดานพร้อมเพื่อนทันที',
+        });
+      }
+      return steps;
+    }
+
+    if (viewName === 'setup') {
+      return [
+        {
+          selector: '#top-room-pill',
+          title: '📋 รหัสห้องชวนเพื่อน',
+          desc: 'แตะตรงนี้เพื่อคัดลอกรหัสหรือส่งลิงก์ให้เพื่อนกดเข้าห้องมาเล่นด้วยกัน',
+        },
+        {
+          selector: '#btn-autofill',
+          title: '⚡ สุ่มลงทุกช่องในคลิกเดียว',
+          desc: 'แตะเลือกเลข/คำลงตาราง 5×5 เอง (ห้ามซ้ำกัน) หรือกดปุ่มนี้ให้สุ่มเติมเต็มกระดานทันที',
+        },
+        {
+          selector: '#btn-ready-toggle',
+          title: '✅ กด "พร้อมแล้ว!"',
+          desc: 'วางครบทุกช่องแล้วกดปุ่มนี้ เพื่อให้หัวหน้าห้องกดเริ่มเกมได้เลย',
+        },
+      ];
+    }
+
+    if (viewName === 'play') {
+      return [
+        {
+          selector: '#caller-stage',
+          title: '🎯 แท่นสุ่มเลข / คำศัพท์',
+          desc: 'ดูเลขหรือคำที่สุ่มออกตรงนี้ พอถึงคิวคุณแท่นจะเรืองแสงสีทองพร้อมปุ่มให้กดสุ่ม!',
+        },
+        {
+          selector: '#play-board-grid',
+          title: '⭐ จิ้มช่องที่ออก & กด BINGO!',
+          desc: 'แตะจิ้มช่องที่สุ่มออกแล้วให้ติดดาว เรียงครบ 5 ช่อง (แนวนอน/ตั้ง/ทแยง) รีบกดปุ่ม BINGO! ด้านล่าง',
+        },
+        {
+          selector: '#play-avatars-row .live-avatar-item.is-me',
+          title: '💬 แตะรูปตัวเองเพื่อแชต / ยั่วเพื่อน',
+          desc: 'แตะรูปโปรไฟล์ตัวเองเพื่อส่งข้อความเด้งบนหัว หรือโชว์แผงจิ๋วยั่วเพื่อนได้ด้วย!',
+        },
+      ];
+    }
+
+    return [];
+  }
+
+  function maybeAutoStartTour(viewName) {
+    try {
+      if (localStorage.getItem(getTourStorageKey(viewName)) === '1') return;
+    } catch {
+      return;
+    }
+    setTimeout(() => {
+      if (state.currentView !== viewName) return;
+      if (state.activeTour) return;
+      if (!dom.modalHelp.classList.contains('hidden')) return;
+      startTour(viewName, false);
+    }, 520);
+  }
+
+  function startTour(viewName, isManualReplay = false) {
+    const rawSteps = getTourStepsForView(viewName);
+    const validSteps = rawSteps.filter((s) => isElementVisible(document.querySelector(s.selector)));
+    if (validSteps.length === 0) {
+      if (isManualReplay) showToast('หน้านี้ไม่มีจุดแนะนำเพิ่มเติมแล้ว', 'info', 2000);
+      return;
+    }
+    state.activeTour = { viewName, steps: validSteps, index: 0 };
+    dom.tourLayer.classList.remove('hidden');
+    positionCurrentTourStep(true);
+  }
+
+  function positionCurrentTourStep(shouldScroll = true) {
+    const tour = state.activeTour;
+    if (!tour) return;
+    const step = tour.steps[tour.index];
+    const target = step ? document.querySelector(step.selector) : null;
+    if (!target || !isElementVisible(target)) {
+      advanceTourStep();
+      return;
+    }
+
+    dom.tourStepBadge.textContent = `${tour.index + 1} / ${tour.steps.length}`;
+    dom.tourTitle.textContent = step.title;
+    dom.tourDesc.textContent = step.desc;
+    dom.btnTourNext.textContent = tour.index === tour.steps.length - 1 ? 'เข้าใจแล้ว! ✓' : 'ถัดไป →';
+
+    const applyCoords = () => {
+      if (!state.activeTour || state.activeTour.index !== tour.index) return;
+      const rect = target.getBoundingClientRect();
+      const pad = 6;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+
+      const hlLeft = Math.max(4, rect.left - pad);
+      const hlTop = Math.max(4, rect.top - pad);
+      const hlWidth = Math.min(vw - hlLeft - 4, rect.width + pad * 2);
+      const hlHeight = Math.min(vh - hlTop - 4, rect.height + pad * 2);
+
+      dom.tourHighlight.style.left = `${hlLeft}px`;
+      dom.tourHighlight.style.top = `${hlTop}px`;
+      dom.tourHighlight.style.width = `${hlWidth}px`;
+      dom.tourHighlight.style.height = `${hlHeight}px`;
+
+      // Measure tooltip box and place below or above target cleanly
+      const tipW = dom.tourTooltip.offsetWidth || 280;
+      const tipH = dom.tourTooltip.offsetHeight || 132;
+      const spaceBelow = vh - (rect.bottom + pad);
+      const spaceAbove = rect.top - pad;
+
+      let tipTop;
+      let arrowPos = 'top';
+      if (spaceBelow >= tipH + 16) {
+        tipTop = rect.bottom + pad + 12;
+        arrowPos = 'top';
+      } else if (spaceAbove >= tipH + 16) {
+        tipTop = rect.top - pad - tipH - 12;
+        arrowPos = 'bottom';
+      } else {
+        tipTop = Math.max(12, Math.min(vh - tipH - 12, vh / 2 - tipH / 2));
+        arrowPos = 'none';
+      }
+
+      const targetCenterX = rect.left + rect.width / 2;
+      const tipLeft = Math.max(12, Math.min(vw - tipW - 12, targetCenterX - tipW / 2));
+
+      dom.tourTooltip.style.left = `${tipLeft}px`;
+      dom.tourTooltip.style.top = `${tipTop}px`;
+
+      dom.tourArrow.classList.remove('is-top', 'is-bottom', 'hidden');
+      if (arrowPos === 'none') {
+        dom.tourArrow.classList.add('hidden');
+      } else {
+        dom.tourArrow.classList.add(arrowPos === 'top' ? 'is-top' : 'is-bottom');
+        const arrowLeft = Math.max(18, Math.min(tipW - 30, targetCenterX - tipLeft - 6));
+        dom.tourArrow.style.left = `${arrowLeft}px`;
+      }
+    };
+
+    if (shouldScroll) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      applyCoords();
+      setTimeout(applyCoords, 260);
+    } else {
+      applyCoords();
+    }
+  }
+
+  function advanceTourStep() {
+    const tour = state.activeTour;
+    if (!tour) return;
+    if (tour.index + 1 >= tour.steps.length) {
+      closeTour(true);
+      return;
+    }
+    tour.index += 1;
+    positionCurrentTourStep(true);
+  }
+
+  function closeTour(markSeen = true) {
+    const tour = state.activeTour;
+    if (tour && markSeen) {
+      try {
+        localStorage.setItem(getTourStorageKey(tour.viewName), '1');
+      } catch {
+        // Ignore storage error
+      }
+    }
+    state.activeTour = null;
+    dom.tourLayer.classList.add('hidden');
   }
 
   // =========================================================================
@@ -2274,7 +2563,9 @@
     }
 
     initEvents();
-    loadCategories(false);
+    loadCategories(false).finally(() => {
+      maybeAutoStartTour('lobby');
+    });
   }
 
   init();
