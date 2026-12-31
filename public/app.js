@@ -77,6 +77,10 @@
     localBoard: new Array(25).fill(null),
     localMarked: new Set(),
     selectedCellIndex: null,
+    justPlacedSetupIdx: null,
+    waveFlipIndices: null,
+    justMarkedPlayIdx: null,
+    justUnmarkedPlayIdx: null,
     hideUsedInPicker: false,
     pickerQuery: '',
 
@@ -801,11 +805,33 @@
       dom.setupPlayersList.appendChild(chip);
     }
 
-    // 5x5 Setup Board
+    // 5x5 Setup Board (with True 3D Gold-Edged Slabs + Comet Wave & Burst FX)
+    const SLAB_3D_HTML =
+      '<span class="tile-3d-slab" aria-hidden="true"><span class="slab-back"></span><span class="slab-edge-r"></span><span class="slab-edge-l"></span></span>';
+    const getNeighborGlowClass = (centerIdx, idx) => {
+      if (centerIdx === null || centerIdx === undefined || centerIdx === idx) return '';
+      const cr = Math.floor(centerIdx / 5);
+      const cc = centerIdx % 5;
+      const r = Math.floor(idx / 5);
+      const c = idx % 5;
+      if (r === cr - 1 && c === cc) return 'neighbor-glow-bottom';
+      if (r === cr + 1 && c === cc) return 'neighbor-glow-top';
+      if (r === cr && c === cc - 1) return 'neighbor-glow-right';
+      if (r === cr && c === cc + 1) return 'neighbor-glow-left';
+      return '';
+    };
+
+    const placedIdx = state.justPlacedSetupIdx;
+    const waveSet = state.waveFlipIndices;
+    state.justPlacedSetupIdx = null;
+    state.waveFlipIndices = null;
+    let placedTileEl = null;
+
     dom.setupBoardGrid.innerHTML = '';
     for (let i = 0; i < 25; i++) {
       const cellId = state.localBoard[i];
       const isFree = room.settings.freeCenter && i === 12;
+      const row = Math.floor(i / 5);
       const col = i % 5;
       const tile = document.createElement('button');
       tile.type = 'button';
@@ -833,7 +859,16 @@
         const sizeCls = getWordSizeClass(label);
         if (sizeCls) tile.classList.add(sizeCls);
         if (state.selectedCellIndex === i) tile.classList.add('is-selected');
-        tile.innerHTML = `<span class="tile-label">${escapeHtml(label)}</span>`;
+        if (waveSet && waveSet.has(i)) {
+          tile.classList.add('anim-wave-flip');
+          tile.style.setProperty('--wave-delay', `${(row + col) * 42}ms`);
+        } else if (placedIdx === i) {
+          tile.classList.add('anim-3d-place');
+          placedTileEl = tile;
+        }
+        const nGlow = getNeighborGlowClass(placedIdx, i);
+        if (nGlow) tile.classList.add(nGlow);
+        tile.innerHTML = `${SLAB_3D_HTML}<span class="tile-label">${escapeHtml(label)}</span>`;
         tile.title = 'แตะเพื่อเลือกเปลี่ยน หรือแตะซ้ำเพื่อลบออก';
         tile.addEventListener('click', () => {
           window.BingoSound.playPop();
@@ -848,6 +883,13 @@
         });
       }
       dom.setupBoardGrid.appendChild(tile);
+    }
+
+    const setupFrameEl = dom.setupBoardGrid.closest('.board-frame');
+    if (waveSet && waveSet.size > 0 && window.BingoFX3D) {
+      requestAnimationFrame(() => window.BingoFX3D.playWaveComet(setupFrameEl));
+    } else if (placedTileEl && window.BingoFX3D) {
+      requestAnimationFrame(() => window.BingoFX3D.playTileBurst(setupFrameEl, placedTileEl, 'gold'));
     }
 
     // Picker Tray (Strict No-Duplicate)
@@ -922,8 +964,9 @@
       return;
     }
 
-    window.BingoSound.playPop();
+    window.BingoSound.playTileFlip();
     state.localBoard[targetIdx] = itemId;
+    state.justPlacedSetupIdx = targetIdx;
     state.selectedCellIndex = findFirstEmptyCell(state.localBoard, room.settings.freeCenter);
     pushBoardUpdate(false);
     renderSetupView();
@@ -938,7 +981,8 @@
 
     // If board is already full, reshuffle the entire board cleanly; otherwise fill only empty slots!
     let nextBoard = [...state.localBoard];
-    if (currentUsed.size >= required) {
+    const isFullReshuffle = currentUsed.size >= required;
+    if (isFullReshuffle) {
       nextBoard = new Array(25).fill(null);
       if (freeCenter) nextBoard[12] = 'FREE';
     }
@@ -951,6 +995,7 @@
       [available[i], available[j]] = [available[j], available[i]];
     }
 
+    const waveIndices = new Set();
     let k = 0;
     for (let i = 0; i < 25; i++) {
       if (freeCenter && i === 12) {
@@ -959,11 +1004,13 @@
       }
       if (!nextBoard[i]) {
         nextBoard[i] = available[k++];
+        waveIndices.add(i);
       }
     }
 
-    window.BingoSound.playStamp();
+    window.BingoSound.playWaveShuffle();
     state.localBoard = nextBoard;
+    state.waveFlipIndices = waveIndices;
     state.selectedCellIndex = null;
     pushBoardUpdate(false);
     renderSetupView();
@@ -1309,6 +1356,27 @@
         : []
     );
 
+    const SLAB_3D_HTML =
+      '<span class="tile-3d-slab" aria-hidden="true"><span class="slab-back"></span><span class="slab-edge-r"></span><span class="slab-edge-l"></span></span>';
+    const getNeighborGlowClass = (centerIdx, idx) => {
+      if (centerIdx === null || centerIdx === undefined || centerIdx === idx) return '';
+      const cr = Math.floor(centerIdx / 5);
+      const cc = centerIdx % 5;
+      const r = Math.floor(idx / 5);
+      const c = idx % 5;
+      if (r === cr - 1 && c === cc) return 'neighbor-glow-bottom';
+      if (r === cr + 1 && c === cc) return 'neighbor-glow-top';
+      if (r === cr && c === cc - 1) return 'neighbor-glow-right';
+      if (r === cr && c === cc + 1) return 'neighbor-glow-left';
+      return '';
+    };
+
+    const markedAnimIdx = state.justMarkedPlayIdx;
+    const unmarkedAnimIdx = state.justUnmarkedPlayIdx;
+    state.justMarkedPlayIdx = null;
+    state.justUnmarkedPlayIdx = null;
+    let markedTileEl = null;
+
     dom.playBoardGrid.innerHTML = '';
     for (let i = 0; i < 25; i++) {
       const cellId = state.localBoard[i];
@@ -1328,8 +1396,16 @@
       if (isMarked) tile.classList.add('is-marked');
       if (almostSet.has(i)) tile.classList.add('is-almost');
       if (winLineSet.has(i)) tile.classList.add('is-win-cell');
+      if (markedAnimIdx === i && isMarked) {
+        tile.classList.add('anim-3d-mark');
+        markedTileEl = tile;
+      }
+      if (unmarkedAnimIdx === i && !isMarked) tile.classList.add('anim-3d-unmark');
+      const nGlow = getNeighborGlowClass(markedAnimIdx, i);
+      if (nGlow) tile.classList.add(nGlow);
 
       tile.innerHTML = `
+        ${isFree ? '' : SLAB_3D_HTML}
         <span class="tile-label">${escapeHtml(label)}</span>
         ${
           isMarked
@@ -1342,6 +1418,7 @@
         tile.addEventListener('click', () => {
           if (state.localMarked.has(i)) {
             state.localMarked.delete(i);
+            state.justUnmarkedPlayIdx = i;
             window.BingoSound.playUnstamp();
             sendWS({ type: 'update_marks', markedIndices: [...state.localMarked] });
             renderPlayBoard();
@@ -1362,6 +1439,7 @@
           }
 
           state.localMarked.add(i);
+          state.justMarkedPlayIdx = i;
           window.BingoSound.playStamp();
           sendWS({ type: 'update_marks', markedIndices: [...state.localMarked] });
           renderPlayBoard();
@@ -1369,6 +1447,11 @@
       }
 
       dom.playBoardGrid.appendChild(tile);
+    }
+
+    if (markedTileEl && window.BingoFX3D) {
+      const playFrameEl = dom.playBoardGrid.closest('.board-frame');
+      requestAnimationFrame(() => window.BingoFX3D.playTileBurst(playFrameEl, markedTileEl, 'gold'));
     }
   }
 
@@ -1562,7 +1645,7 @@
     if (!winner) return;
     const isHost = state.room?.hostId === state.playerId;
     const card = dom.modalWinner.querySelector('.winner-card');
-    card.classList.remove('is-check-failed');
+    card.classList.remove('is-check-failed', 'is-winner-3d');
     dom.winnerTrophy.textContent = '🏆';
     dom.winnerTitle.textContent = 'BINGO!!';
     dom.winnerSubtitle.innerHTML = `${renderAvatarHtml(winner.avatar, winner.avatarImage, 'winner-avatar-photo')} ${escapeHtml(winner.name)} บิงโกแล้ว!`;
@@ -1572,20 +1655,28 @@
 
     if (Array.isArray(winner.winningLabels) && winner.winningLabels.length > 0) {
       dom.winnerLineChips.innerHTML = winner.winningLabels
-        .map((lbl) => `<span class="win-chip">${lbl === 'FREE' ? '★ FREE' : escapeHtml(lbl)}</span>`)
+        .map(
+          (lbl, cIdx) =>
+            `<span class="win-chip" style="--chip-delay:${180 + cIdx * 75}ms">${lbl === 'FREE' ? '★ FREE' : escapeHtml(lbl)}</span>`
+        )
         .join('');
       dom.winnerLineChips.classList.remove('hidden');
     } else {
       dom.winnerLineChips.classList.add('hidden');
     }
 
-    const winSet = new Set(winner.winningLine || []);
+    const winLineArr = Array.isArray(winner.winningLine) ? winner.winningLine : [];
+    const winOrderMap = new Map(winLineArr.map((cellIdx, ord) => [cellIdx, ord]));
     const markedSet = new Set(winner.markedIndices || []);
     dom.winnerMiniBoard.innerHTML = '';
     (winner.board || []).forEach((label, idx) => {
       const cell = document.createElement('div');
-      const cls = winSet.has(idx) ? ' is-win' : markedSet.has(idx) ? ' is-marked' : '';
+      const isWin = winOrderMap.has(idx);
+      const cls = isWin ? ' is-win' : markedSet.has(idx) ? ' is-marked' : '';
       cell.className = `wmb-cell${cls}`;
+      if (isWin) {
+        cell.style.setProperty('--win-delay', `${260 + winOrderMap.get(idx) * 95}ms`);
+      }
       cell.textContent = label === 'FREE' ? '★' : label;
       dom.winnerMiniBoard.appendChild(cell);
     });
@@ -1594,11 +1685,19 @@
     dom.winnerWaitHost.classList.toggle('hidden', isHost);
     dom.btnWinnerClose.textContent = 'ดูหน้ากระดาน';
     dom.modalWinner.classList.remove('hidden');
+
+    // Trigger 3D entrance + fireworks + golden comet show on the winner card!
+    void card.offsetWidth;
+    card.classList.add('is-winner-3d');
+    if (window.BingoFX3D) {
+      requestAnimationFrame(() => window.BingoFX3D.playVictoryShow(card));
+    }
   }
 
   function showBingoCheckFailedModal(attempt) {
     if (!attempt) return;
     const card = dom.modalWinner.querySelector('.winner-card');
+    card.classList.remove('is-winner-3d');
     card.classList.add('is-check-failed');
     dom.winnerTrophy.textContent = '🔍';
     dom.winnerTitle.textContent = 'ตรวจกระดาน BINGO!';

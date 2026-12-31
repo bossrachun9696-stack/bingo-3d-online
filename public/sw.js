@@ -4,7 +4,7 @@
  * API and WebSocket traffic always live (network-first).
  */
 
-const CACHE_NAME = 'bingo3d-shell-v3';
+const CACHE_NAME = 'bingo3d-shell-v4';
 const SHELL_ASSETS = ['/manifest.json', '/icon-180.png', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {

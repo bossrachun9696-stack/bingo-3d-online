@@ -19,6 +19,7 @@ const STATIC_ROUTES = {
   '/styles.css': { file: 'styles.css', contentType: 'text/css; charset=utf-8' },
   '/app.js': { file: 'app.js', contentType: 'application/javascript; charset=utf-8' },
   '/sound.js': { file: 'sound.js', contentType: 'application/javascript; charset=utf-8' },
+  '/fx3d.js': { file: 'fx3d.js', contentType: 'application/javascript; charset=utf-8' },
   '/manifest.json': { file: 'manifest.json', contentType: 'application/manifest+json; charset=utf-8' },
   '/sw.js': { file: 'sw.js', contentType: 'application/javascript; charset=utf-8' },
   '/icon-180.png': { file: 'icon-180.png', contentType: 'image/png' },
